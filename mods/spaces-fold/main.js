@@ -92,7 +92,8 @@ const spaceOf = (t) => {
 };
 
 // Projects: named groups of spaces (their worktrees come along), kept in the shared
-// value "space.projects" as [{ id, name, spaces: [space ids], shut }]. A space is in one at most.
+// value "space.projects" as [{ id, name, spaces: [space ids], shut, machine }]. A space is in one at
+// most. `machine` is the one it was made on: where it's listed while it has no spaces in view.
 const projects = () => {
   const list = shared("space.projects");
   return Array.isArray(list) ? list.filter((p) => p && typeof p.id === "string" && Array.isArray(p.spaces)) : [];
@@ -104,6 +105,11 @@ function saveProjects(list) {
 }
 const dropLine = (edge, t) => div().absolute().left(0).right(0).h(2).bg(t.accent)
   .when(edge === "top", (el) => el.top(0)).when(edge === "bottom", (el) => el.bottom(0));
+// The machine a project with no spaces in view is listed under (null: this computer).
+function homeOf(p, known) {
+  const away = p.spaces.find((id) => id.includes("/"))?.split("/")[0];
+  return [p.spaces.length ? away : p.machine, p.machine].find((m) => known.includes(m)) ?? null;
+}
 const projectOf = (space) => projects().find((p) => p.spaces.includes(space))?.id ?? null;
 // Puts a space in project `id`, out of any other (null: out of all).
 function assign(space, id) {
@@ -112,7 +118,7 @@ function assign(space, id) {
 // The space order with project `from` dropped on group `to` (a project, or a loose space with
 // its worktrees): before it when dragged up, after it when dragged down. `rows` is every space
 // in order as {id, key, machine}. Each machine's spaces only trade places among themselves.
-function moveGroup(rows, from, to, empty) {
+function moveGroup(rows, from, to, empty, home = null) {
   const queues = new Map();
   for (const m of new Set(rows.map((r) => r.machine))) {
     const mine = rows.filter((r) => r.machine === m);
@@ -123,7 +129,7 @@ function moveGroup(rows, from, to, empty) {
       const up = mine.findIndex((r) => r.key === to) < mine.findIndex((r) => r.key === from);
       rest.splice(up ? first : rest.findLastIndex((r) => r.key === to) + 1, 0, ...moving);
       queues.set(m, rest);
-    } else queues.set(m, empty && m === null ? [...moving, ...rest] : mine); // empty projects head the list
+    } else queues.set(m, empty && m === home ? [...moving, ...rest] : mine); // empty projects head their machine's list
   }
   return rows.map((r) => queues.get(r.machine).shift().id);
 }
@@ -358,8 +364,8 @@ export default class Spaces extends View {
     const icon = this.iconText.trim();
     if (pj.id) { saveProjects(projects().map((p) => (p.id === pj.id ? { ...p, name, icon } : p))); return; }
     const id = `pj${Date.now().toString(36)}`;
-    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [] }]);
-    projectDialog({ mode: "spaces", id, heads: pj.heads ?? [] });
+    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(pj.machine ? { machine: pj.machine } : {}) }]);
+    projectDialog({ mode: "spaces", id, heads: pj.heads ?? [], machine: pj.machine });
   }
 
   projectOverlay(t) {
@@ -375,7 +381,7 @@ export default class Spaces extends View {
       return v_flex().id("project-name").track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
         .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
-        .child(title(pj.id ? "Rename project" : "New project"))
+        .child(title(pj.id ? "Rename project" : pj.machine ? `New project on ${pj.machine}` : "New project"))
         .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
         .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground))
         .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A project groups spaces, with their worktrees. You pick its spaces next.")))
@@ -395,7 +401,8 @@ export default class Spaces extends View {
       .child(title(p.name))
       .child(div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child("Spaces in this project"))
       .child(v_flex().id("pj-list").max_h(300).min_h(0).overflow_y_scroll()
-        .children((pj.heads ?? []).map((h) => {
+        // The project's own machine's spaces first.
+        .children([...(pj.heads ?? [])].sort((a, b) => ((b.machine ?? null) === (pj.machine ?? p.machine ?? null)) - ((a.machine ?? null) === (pj.machine ?? p.machine ?? null))).map((h) => {
           const inside = p.spaces.includes(h.id);
           const other = inside ? null : all.find((k) => k.spaces.includes(h.id));
           return h_flex().id(`pj-space-${h.id}`).h(30).flex_none().px(8).gap(9).rounded(7).items_center().text_size(12.8).cursor_pointer()
@@ -404,6 +411,7 @@ export default class Spaces extends View {
             .child(h_flex().size(15).flex_none().rounded(4).border_1().border_color(inside ? t.solid : t.input).bg(inside ? t.solid : t.background).items_center().justify_center()
               .when(inside, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(11).text_color(t.solid_foreground))))
             .child(div().flex_1().min_w(0).truncate().child(h.name))
+            .when(Boolean(h.machine), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(h.machine)))
             .when(Boolean(other), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(`in ${other.name}`)));
         })))
       .child(h_flex().pt(16).gap(8).items_center()
@@ -667,7 +675,7 @@ export default class Spaces extends View {
       else out.sort((x, y) => at.get(x.w.id) - at.get(y.w.id));
     }
     this.full = out.map((r) => ({ id: r.w.id, key: this.groupOf(r), machine: r.w.machine ?? null }));
-    this.headList = blocks.map((b) => ({ id: b[0].w.id, name: b[0].w.name }));
+    this.headList = blocks.map((b) => ({ id: b[0].w.id, name: b[0].w.name, machine: b[0].w.machine ?? null }));
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -720,7 +728,7 @@ export default class Spaces extends View {
     if (!to || to === grab.key) return true;
     const filled = (key) => this.full.some((r) => r.key === key);
     if (filled(grab.key)) {
-      const ids = moveGroup(this.full, grab.key, to, !filled(to));
+      const ids = moveGroup(this.full, grab.key, to, !filled(to), this.homes?.get(to) ?? null);
       this.wanted = { ids, at: Date.now() }; // ordered() shows it and moves the spaces
     } else if (!filled(to)) {
       // Two empty projects: no spaces to go by, only the projects' own order.
@@ -762,11 +770,11 @@ export default class Spaces extends View {
     const draw = (r) => (r.rule ? rule() : r.head ? this.projectRow(r, t) : collapsed ? this.compact(r, t) : this.row(r, t));
     // A header before each project's rows; a folded one keeps only the space you are in
     // and the spaces or worktrees with a bot busy lately.
-    // Projects with nothing listed anywhere head this computer's rows, to be filled.
+    // Projects with nothing listed anywhere head their machine's rows, to be filled.
     const projected = (mine, m) => {
       if (collapsed) return mine;
       const all = projects();
-      const items = all.filter((p) => m === null && !rows.some((r) => r.project === p.id))
+      const items = all.filter((p) => this.homes.get(`project:${p.id}`) === m && !rows.some((r) => r.project === p.id))
         .flatMap((p, n) => [...(n ? [{ rule: true }] : []), { head: p, members: [] }]);
       const seen = new Set();
       let last = items.length ? "empty" : null; // the project the row above belongs to
@@ -787,6 +795,7 @@ export default class Spaces extends View {
     this.activeAt = -1;
     let before = 0;
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    this.homes = new Map(projects().map((p) => [`project:${p.id}`, homeOf(p, remote)]));
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
@@ -833,6 +842,10 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
+          .when(connected, el => el.child(div().id(`machine-project-${m ?? "local"}`).flex_none().px(3).py(2).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(`New project on ${m ?? "this computer"}`)
+            .on_click((_e, cx) => { cx.stop_propagation(); projectDialog({ mode: "name", heads: this.headList, machine: m ?? undefined }); })
+            .child(svg("mods/workspace-chrome/folder-plus.svg").size(12))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -854,7 +867,9 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
+      const items = [cell(head), ...guidance, ...(folded ? [] : [...mine.map(draw),
+        // Only empty projects there, or nothing: still a way to add a space.
+        ...(rows.some((r) => (r.w.machine ?? null) === m) || (m === null && mine.length) ? [] : [loading(m) ? loadingRow(m) : cell(empty)])])];
       const first = folded ? -1 : mine.findIndex(r => r.w?.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
