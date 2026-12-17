@@ -17,7 +17,7 @@ Arc-style spaces for Herdr's sidebar. Spaces are grouped into projects, and the 
 ## Switcher
 
 - `spaces-fold.pick` (in `keys.json`: `"cmd-k": "spaces-fold.pick"`) opens a 380px dialog, "Go to a project": a 36px row per page with its 22px icon tile (its color at 35% over the chrome), its name (semibold when current), a dot when a bot waits on it, and a 20px key badge. Keys by position: `1234qwerasdfzxcv5678tyuighjkbn` (30); later pages have none. A key goes there at once; up and down move the highlight (starting on the current page), Enter goes, Esc closes.
-- `spaces-fold.pick-space` (`"cmd-j"`) opens the same dialog for the shown page's spaces ("Spaces in <project>", its color as a dot): each space's avatar, name (semibold when active), its machine when another, a dot for a working, done or blocked bot, and the same keys. Tab or right in the project list opens the highlighted project's spaces; left or Shift+Tab goes back.
+- `spaces-fold.pick-space` (`"cmd-j"`) opens the same dialog for the shown page's spaces ("Spaces in <project>", its color as a dot): each space's avatar, name (semibold when active), its machine when another, a dot for a working, done or blocked bot, and the same keys. Right in the project list opens the highlighted project's spaces; left or Shift+Tab goes back. Tab in either turns on search: the header ("Press Tab to search" until then) becomes a focused field that filters by name (spaces: name or machine) as you type; keys stop jumping, arrows move the highlight, Enter opens it, Esc leaves search and a second Esc closes.
 
 ## Page icons (`pages-dock`)
 

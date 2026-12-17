@@ -251,6 +251,12 @@ export default class Spaces extends View {
     // Opened as the page picker: only keys to take.
     if (props()?.pagePicker || props()?.spacePicker) {
       this.at = null; // starts on the page you are on
+      // Tab turns on search: a field that filters the list as you type, Enter opens the highlight.
+      this.searching = false;
+      this.query = "";
+      this.search = InputState.new({ value: "" });
+      this.search.on("change", (_e, cx) => { this.query = this.search.value(); this.at = 0; cx.notify(); });
+      this.search.on("submit", () => this.pickGo?.(this.at));
       this.handle = cx.focus_handle();
       this.handle.focus();
       cx.timer.after(50, () => this.handle.focus());
@@ -609,14 +615,51 @@ export default class Spaces extends View {
   // The page picker: a key per page, in blocks of the keyboard's left hand (1234 qwer asdf zxcv),
   // then the next four columns (5678 tyui ghjk bn): 30 keys. Pages past that have none. A key
   // goes there at once; arrows and Enter work too; Esc closes.
+  // The picker's search: the field (or the hint to press Tab), and the keys it takes.
+  searchRow(t, title, hint) {
+    return this.searching
+      ? h_flex().px(4).pt(2).pb(8).gap(8).items_center()
+        .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
+        .child(div().flex_1().min_w(0).child(Input.new(this.search).h(30).px(8).rounded(7).border_1().border_color(t.accent).bg(t.background).text_size(13).text_color(t.foreground)))
+        .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Esc"))
+      : h_flex().px(8).pt(4).pb(8).gap(7).items_center().text_size(11.5).text_color(t.dim).child(title).child(div().flex_1()).child(hint);
+  }
+
+  // Keys while searching: arrows move, Enter opens, Esc leaves the search. True when taken.
+  searchKeys(k, count, go, cx) {
+    if (!this.searching) return false;
+    if (k === "escape") { this.searching = false; this.query = ""; this.search.set_value(""); this.at = 0; this.handle.focus(); }
+    else if (k === "down") this.at = (this.at + 1) % Math.max(1, count);
+    else if (k === "up") this.at = (this.at + Math.max(1, count) - 1) % Math.max(1, count);
+    else if (k === "enter") { go(this.at); return true; }
+    else if (k === "tab") {}
+    else return true; // typing: the field has it
+    cx.stop_propagation();
+    cx.notify();
+    return true;
+  }
+
+  startSearch(cx) {
+    this.searching = true;
+    this.at = 0;
+    this.search.focus();
+    cx.timer.after(30, () => this.search.focus());
+    cx.stop_propagation();
+    cx.notify();
+  }
+
   pagePicker(t) {
     const pages = shared("space.pages");
-    const list = Array.isArray(pages?.list) ? pages.list : [];
+    const all = Array.isArray(pages?.list) ? pages.list : [];
+    const q = this.searching ? this.query.trim().toLowerCase() : "";
+    const list = q ? all.filter((p) => (p.name ?? "").toLowerCase().includes(q)) : all;
     const status = new Map(spaces().map((s) => [s.id, s.status]));
     const KEYS = [..."1234qwerasdfzxcv5678tyuighjkbn"];
-    const keys = list.map((_, i) => KEYS[i] ?? null);
+    // Keys only outside search: while searching, typing filters.
+    const keys = list.map((_, i) => (this.searching ? null : KEYS[i] ?? null));
     const close = () => closeOverlay(props().overlay);
     const go = (i) => { const p = list[i]; if (!p) return; close(); run(`spaces-fold.go-${p.id}`); };
+    this.pickGo = go;
     const cur = Math.max(0, list.findIndex((p) => p.id === pages?.cur));
     if (this.at === null || this.at === undefined || this.at >= list.length) this.at = cur;
     const badge = (text, on) => div().w(20).h(20).flex_none().flex().items_center().justify_center().rounded(5)
@@ -625,12 +668,14 @@ export default class Spaces extends View {
     return v_flex().id("page-picker").track_focus(this.handle).w_full().min_h(0).p(8).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => {
         const k = (e.key ?? "").toLowerCase();
+        if (this.searchKeys(k, list.length, go, cx)) return;
         if (k === "escape") { close(); cx.stop_propagation(); return; }
+        if (k === "tab" && !e.modifiers?.shift) { this.startSearch(cx); return; }
         if (k === "down") this.at = (this.at + 1) % list.length;
         else if (k === "up") this.at = (this.at + list.length - 1) % list.length;
         else if (k === "enter") { go(this.at); return; }
-        // Tab or right: that project's spaces, in a picker of their own.
-        else if (k === "tab" || k === "right") {
+        // Right: that project's spaces, in a picker of their own.
+        else if (k === "right") {
           const p = list[this.at];
           if (p) { close(); openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { spacePicker: p.id } }); }
           cx.stop_propagation();
@@ -644,7 +689,8 @@ export default class Spaces extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().px(8).pt(4).pb(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child("Go to a project")).child("Tab: its spaces · Esc"))
+      .child(this.searchRow(t, "Go to a project", "Press Tab to search · →: its spaces"))
+      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No project matches." : "No projects yet.")))
       .children(list.map((p, i) => {
         const sts = (p.spaces ?? []).map((id) => status.get(id));
         const wait = sts.includes("blocked") ? t.blocked : sts.includes("done") ? t.done : null;
@@ -670,17 +716,21 @@ export default class Spaces extends View {
     const pages = shared("space.pages");
     const page = (pages?.list ?? []).find((p) => p.id === props().spacePicker);
     const ids = new Set(page?.spaces ?? []);
-    const list = spaces().filter((s) => ids.has(s.id));
-    const KEYS = [..."1234qwerasdfzxcv5678tyuighjkbn"];
+    const q = this.searching ? this.query.trim().toLowerCase() : "";
+    const list = spaces().filter((s) => ids.has(s.id) && (!q || `${s.name} ${s.machine ?? ""}`.toLowerCase().includes(q)));
+    const KEYS = this.searching ? [] : [..."1234qwerasdfzxcv5678tyuighjkbn"];
     const close = () => closeOverlay(props().overlay);
     const go = (i) => { const s = list[i]; if (!s) return; close(); run("space.select", { id: s.id }); };
+    this.pickGo = go;
     const cur = Math.max(0, list.findIndex((s) => s.active));
     if (this.at === null || this.at === undefined || this.at >= list.length) this.at = cur;
     const tone = { blocked: t.blocked, done: t.done, working: t.working };
     return v_flex().id("space-picker").track_focus(this.handle).w_full().min_h(0).p(8).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => {
         const k = (e.key ?? "").toLowerCase();
+        if (this.searchKeys(k, list.length, go, cx)) return;
         if (k === "escape") { close(); cx.stop_propagation(); return; }
+        if (k === "tab" && !e.modifiers?.shift) { this.startSearch(cx); return; }
         if (k === "down") this.at = (this.at + 1) % Math.max(1, list.length);
         else if (k === "up") this.at = (this.at + list.length - 1) % Math.max(1, list.length);
         else if (k === "enter") { go(this.at); return; }
@@ -697,10 +747,10 @@ export default class Spaces extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().px(8).pt(4).pb(8).gap(7).items_center().text_size(11.5).text_color(t.dim)
+      .child(this.searchRow(t, h_flex().gap(7).min_w(0).items_center()
         .when(Boolean(page), (el) => el.child(div().size(8).rounded(4).bg(page.color ?? t.dim)))
-        .child(div().flex_1().truncate().child(`Spaces in ${page?.name ?? "this project"}`)).child("←: projects · Esc"))
-      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child("No spaces here yet.")))
+        .child(div().truncate().child(`Spaces in ${page?.name ?? "this project"}`)), "Press Tab to search · ←: projects"))
+      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No space matches." : "No spaces here yet.")))
       .children(list.map((s, i) => {
         const colors = shared("space.colors") ?? {};
         const c = colors[s.id] ?? "ansi6";
