@@ -2,6 +2,8 @@
 
 Arc-style spaces for [Herdr](https://herdr.dev)'s sidebar. Group your spaces into projects, then give each project its own page: swipe sideways with two fingers to move between them, and the spaces, the bots and the sidebar's color all change with you.
 
+![Swiping between projects: each page holds its spaces and bots, and the next one slides in beside it](docs/swipe.gif)
+
 ![Herdr Pages](preview.png)
 
 ## What it does
@@ -17,7 +19,7 @@ Arc-style spaces for [Herdr](https://herdr.dev)'s sidebar. Group your spaces int
 
 It also keeps what Spaces Fold had: fold a repo's worktrees under its main checkout, drag projects to reorder them, revive bots lost to a crash or a dead battery, and keep busy bots visible through folds.
 
-![The Cmd+K switcher](preview-switcher.png)
+![Cmd+K: jump to a project with one key](docs/pick.gif)
 
 ## Install
 
