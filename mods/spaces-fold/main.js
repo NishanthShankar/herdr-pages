@@ -326,7 +326,21 @@ export default class Spaces extends View {
     if (this.hosting) {
       this.agentsHere = cx.new(Agents, { embedded: true });
       this.agentsBeside = cx.new(Agents, { embedded: true, beside: true, page: null });
-      HUB.onSwipe = (e, cx) => this.onSwipe(e, cx);
+      // A swipe over the hosted agents is queued here and handled by the page itself, from its
+      // own task: the agents' cx could only redraw (and time) the agents.
+      this.swipeQueue = [];
+      cx.spawn(async (cx) => {
+        for (;;) {
+          await new Promise((wake) => { this.wake = wake; });
+          // Copies: the event object may be reused by the time this runs.
+          for (const e of this.swipeQueue.splice(0)) this.onSwipe(e, cx);
+          cx.notify();
+        }
+      });
+      HUB.onSwipe = (e) => {
+        this.swipeQueue.push({ delta: { x: e.delta.x, y: e.delta.y }, touch_phase: e.touch_phase });
+        this.wake?.();
+      };
     }
     // A swipe: dx while the fingers move, their speed, which axis they took, and the slide after.
     this.swipe = { live: false, axis: null, dx: 0, v: 0, at: 0, wheel: 0, out: 0, sliding: false };
@@ -969,6 +983,13 @@ export default class Spaces extends View {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
+    // Once per frame: a swipe redraws often, and this is the costly part.
+    if (this.ordSeq === this.renderSeq && this.ordOut) return this.ordOut;
+    this.ordSeq = this.renderSeq;
+    return (this.ordOut = this.orderedNow());
+  }
+
+  orderedNow() {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
@@ -1099,13 +1120,13 @@ export default class Spaces extends View {
     const W = this.width;
     const soft = this.swipe.sliding || !this.swipe.live;
     const off = this.offset();
-    // The agents' height, each page its own: dragged by the line above them, remembered; at first
-    // the height last set anywhere, else half the block.
+    // The agents' height, each page its own: dragged by the line above them, remembered. A page
+    // never dragged starts at half the block (or the one height set before pages had their own).
     const H = this.height ?? 600;
     let heights = {};
     try { heights = JSON.parse(localStorage.getItem("agents.heights") ?? "{}") ?? {}; } catch {}
     const fallback = Number(localStorage.getItem("agents.height")) || H / 2;
-    const heightOf = (id) => Math.max(90, Math.min(H - 120, id === this.page && this.resizing ? this.resizing.now : heights[id] ?? fallback));
+    const heightOf = (id) => Math.max(90, Math.min(H - 120, this.resizing?.page === id ? this.resizing.now : heights[id] ?? fallback));
     const agentsH = heightOf(this.page);
     const splitY = H - agentsH;
     const moving = Boolean(beside) || this.swipe.sliding || Math.abs(off) > 0.5;
@@ -1136,9 +1157,9 @@ export default class Spaces extends View {
     const zoom = settings()?.zoom || 1;
     const endResize = (cx) => {
       if (!this.resizing) return;
-      const h = Math.round(this.resizing.now ?? agentsH);
-      localStorage.setItem("agents.heights", JSON.stringify({ ...heights, [this.page]: h }));
-      localStorage.setItem("agents.height", String(h));
+      const h = Math.round(Math.max(90, Math.min(H - 120, this.resizing.now ?? agentsH)));
+      // Only the dragged page's: others keep theirs (or the starting height) until dragged themselves.
+      localStorage.setItem("agents.heights", JSON.stringify({ ...heights, [this.resizing.page]: h }));
       this.resizing = null;
       cx.notify();
     };
@@ -1168,7 +1189,8 @@ export default class Spaces extends View {
         .opacity(moving ? 0 : 1).transition("opacity", moving ? { duration: 60 } : { duration: 320, delay: 140, easing: "ease-in" }))
       // Its handle: a strip to drag, there even while the line is hidden.
       .child(div().id("split-handle").absolute().top(splitY - 4).left(0).right(0).h(9).cursor_row_resize()
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.resizing = { y: e.position.y, h: agentsH, now: agentsH }; })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.resizing = { y: e.position.y, h: agentsH, now: agentsH, page: this.page }; })
+        .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); endResize(cx); })
         .when(Boolean(this.resizing), (el) => el.child(div().absolute().top(4).left(8).right(8).h(1).bg(t.accent))))
       // The header's buttons stay put over the moving pages.
       .child(h_flex().absolute().top(0).right(0).h(31).pr(10).gap(0).items_center().text_color(t.dim)
@@ -1230,13 +1252,19 @@ export default class Spaces extends View {
     const phase = e.touch_phase;
     // The same event can arrive twice (the list and its block both listen): count it once.
     const sig = `${x}:${y}:${phase}`;
-    if (e === this.swipeEvent || (sig === this.swipeSig && now - this.swipeSigAt < 4)) return;
+    // (Herdr may hand over the same event object each time, so the object alone isn't enough.)
+    if ((e === this.swipeEvent || sig === this.swipeSig) && now - this.swipeSigAt < 4) return;
     this.swipeEvent = e;
     this.swipeSig = sig;
     this.swipeSigAt = now;
     if (phase === "started") { Object.assign(s, { live: true, axis: null, dx: 0, v: 0, at: now }); return; }
     if (!s.live) {
-      // No fingers down: a wheel, or a swipe's momentum after letting go (ignored).
+      // No fingers down: a wheel, or a swipe's momentum after letting go. Momentum comes as a
+      // steady stream right after the fingers lift; it is ignored until the stream stops.
+      if (s.coasting) {
+        if (now - s.at < 150) { s.at = now; return; }
+        s.coasting = false;
+      }
       if (phase !== "moved" || Math.abs(x) <= Math.abs(y) || s.sliding) return;
       if (now - s.at > 300) s.wheel = 0;
       s.at = now;
@@ -1246,6 +1274,8 @@ export default class Spaces extends View {
     }
     if (phase === "ended" || phase === "cancelled") {
       s.live = false;
+      s.coasting = true;
+      s.at = now;
       if (s.axis !== "x") return;
       const by = s.dx < 0 ? 1 : -1;
       const far = Math.abs(s.dx) > this.width * SWIPE_SHARE;
@@ -1810,6 +1840,7 @@ export default class Spaces extends View {
   }
 
   render(cx) {
+    this.renderSeq = (this.renderSeq ?? 0) + 1;
     const t = theme();
     const option = this.pagesOption();
     if (option) this.paging = option !== "off";
@@ -1871,7 +1902,9 @@ export default class Spaces extends View {
     if (paging && this.hosting && !collapsed) {
       if (this.hereShown !== this.page) cx.timer.after(1, () => this.syncHere());
       // The hosted agents redraw whenever this does (Herdr's live data changed), at most once per frame.
-      if (!this.agentsDue) {
+      // Not while a page moves: the strip carries them, and redrawing them every step is what stutters.
+      const still = !this.swipe.live && !this.swipe.sliding;
+      if (still && !this.agentsDue) {
         this.agentsDue = true;
         cx.timer.after(1, (cx) => { this.agentsDue = false; cx.notify(this.agentsHere); if (this.besideShown) cx.notify(this.agentsBeside); });
       }
