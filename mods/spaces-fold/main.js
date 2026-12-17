@@ -1694,7 +1694,12 @@ export default class Spaces extends View {
         .when(!collapsed && !paging, el => el.child("Spaces"))
         // On a page, its name and icon say where you are.
         // Click it to edit the project: its spaces, name, icon.
-        .when(paging, el => el.child(h_flex().id("page-title").gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(hue ? tint(t.foreground, hue, 0.45, tint(t.chrome, hue, 0.14, t.foreground)) : t.foreground)
+        // The page's name slides with its list (a new element per page, so the next one comes in).
+        .when(paging, el => el.child(h_flex().id(`page-title-${this.page}`).relative().left(this.offset())
+          .opacity(1 - Math.min(0.6, Math.abs(this.offset()) / this.width))
+          .spring("left", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 })
+          .spring("opacity", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 })
+          .gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(hue ? tint(t.foreground, hue, 0.45, tint(t.chrome, hue, 0.14, t.foreground)) : t.foreground)
           .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon")
             .on_click(() => this.editPage(this.page)))
           .child(this.pageIcon(this.page, t, 16)).child(div().truncate().child(this.pageName(this.page) || "Spaces"))))
