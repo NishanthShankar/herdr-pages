@@ -3,7 +3,11 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, nextCommand } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, nextCommand, readTextFile, appHome } from "herdr";
+
+// When spaces-fold hosts this view, it puts its swipe handler here, so a swipe over the agents
+// reaches it directly (same event, same frame) instead of as a command.
+export const HUB = { onSwipe: null };
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
 // Given the text color `fg`, it mixes in less when needed so text on it keeps a contrast of 7:1.
@@ -102,7 +106,39 @@ function icon(p, size, color) {
 }
 
 export default class Agents extends View {
-  init(_props, cx) {
+  // Hosted by spaces-fold inside a page (props { embedded, page, beside }): that page's bots,
+  // no slide of its own (the page moves it), and with beside, a second copy for the page coming in.
+  update(p) {
+    if (p?.embedded) this.embed = p;
+  }
+
+  init(p, cx) {
+    if (p?.embedded) {
+      this.embed = p;
+      this.slide = { off: 0, soft: true };
+      this.folded = new Set();
+      this.migratingPins = new Set();
+      this.pendingPins = [];
+      try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}") ?? {}; } catch { this.changed = {}; }
+      try { this.hidden = JSON.parse(localStorage.getItem("hidden") ?? "{}") ?? {}; } catch { this.hidden = {}; }
+      if (localStorage.getItem("past.open") !== "1") this.folded.add("past");
+      // Hosted for the first time: bring over what the agents block remembered.
+      if (!p.beside && !localStorage.getItem("agents.moved")) {
+        cx.spawn(async (cx) => {
+          try {
+            const old = JSON.parse(await readTextFile(`${appHome()}/data/agents-active/store.json`) ?? "{}");
+            for (const k of ["changed", "hidden", "past.open", "recent.default", "pins"]) if (old[k] != null && localStorage.getItem(k) == null) localStorage.setItem(k, old[k]);
+            this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}") ?? {};
+            this.hidden = JSON.parse(localStorage.getItem("hidden") ?? "{}") ?? {};
+            if (localStorage.getItem("past.open") === "1") this.folded.delete("past");
+          } catch {}
+          localStorage.setItem("agents.moved", "1");
+          cx.notify();
+        });
+      }
+      cx.timer.every(30000, (cx) => cx.notify());
+      return;
+    }
     if (props()?.sortMenu || props()?.pinMenu) return;
     this.folded = new Set();
     // The spaces list's page slide, so this list moves with it as one pane:
@@ -187,7 +223,8 @@ export default class Agents extends View {
 
   // A sideways swipe here moves the spaces list's page, as if it were over the list:
   // every step goes there as it happens, so the list follows the fingers.
-  swipe(e) {
+  swipe(e, cx) {
+    if (this.embed && HUB.onSwipe) { HUB.onSwipe(e, cx); return; }
     if (!shared("space.page")) return;
     run(`spaces-fold.swipe:${e.delta.x}:${e.delta.y}:${e.touch_phase}`);
   }
@@ -322,7 +359,7 @@ export default class Agents extends View {
     const collapsed = narrow();
     // The page beside this one while the spaces list slides: its rows, from a second pass.
     let besideRows = null;
-    if (!this.besideMode && !collapsed && this.slide?.nb) {
+    if (!this.embed && !this.besideMode && !collapsed && this.slide?.nb) {
       const saved = [this.visible, this.kept, this.shownKey, this.listed];
       this.besideMode = this.slide.nb;
       try { besideRows = this.render(cx); } finally { [this.visible, this.kept, this.shownKey, this.listed] = saved; this.besideMode = null; }
@@ -331,10 +368,12 @@ export default class Agents extends View {
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
-    if (!this.besideMode) this.migratePins(all);
+    // A hosted copy for the page coming in only draws; the page's own copy keeps the books.
+    const quiet = this.besideMode || this.embed?.beside;
+    if (!quiet) this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
-    if (!this.besideMode) this.track(list, now, new Map(all.map((k) => [k.address, k.status_ms])));
+    if (!quiet) this.track(list, now, new Map(all.map((k) => [k.address, k.status_ms])));
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -343,7 +382,8 @@ export default class Agents extends View {
     // (pinned ones too). Its page icon blinks when a bot elsewhere waits on you.
     // The page: the one beside (second pass), else the one the spaces list says it shows.
     const pageList = shared("space.pages")?.list ?? [];
-    const page = this.besideMode ? pageList.find((p) => p.id === this.besideMode) ?? { spaces: [] }
+    const page = this.embed ? pageList.find((p) => p.id === this.embed.page) ?? shared("space.page")
+      : this.besideMode ? pageList.find((p) => p.id === this.besideMode) ?? { spaces: [] }
       : (this.slide?.cur && pageList.find((p) => p.id === this.slide.cur)) || shared("space.page");
     if (!collapsed && page && Array.isArray(page.spaces)) {
       const inPage = new Set(page.spaces);
@@ -377,10 +417,10 @@ export default class Agents extends View {
     rest.splice(0, rest.length, ...rest.filter(fresh));
     list = [...pinned, ...rest];
     this.visible = new Set(list.map((a) => a.address));
-    if (!this.besideMode) setAgentOrder([...list, ...past].map((a) => a.address));
+    if (!quiet) setAgentOrder([...list, ...past].map((a) => a.address));
     // The office seats the same bots: tell it who is shown (only when that changes).
     const shownKey = JSON.stringify([...this.visible].sort());
-    if (!collapsed && !this.besideMode && shownKey !== this.shownKey) {
+    if (!collapsed && !quiet && shownKey !== this.shownKey) {
       this.shownKey = shownKey;
       cx.timer.after(1, () => setShared("agents.shown", JSON.parse(shownKey)));
     }
@@ -590,16 +630,18 @@ export default class Agents extends View {
       .size_full()
       .min_h(0)
       // A sideways two-finger swipe here turns the spaces list's page too.
-      .on_scroll_wheel((e, cx) => this.swipe(e))
+      .on_scroll_wheel((e, cx) => this.swipe(e, cx))
       // The spaces list's page color, a little, so the page reads as one place.
       .id(`agents-root-${this.slide?.bg ?? shared("space.page")?.color ?? "plain"}`)
       // While a page comes in, the blended color the spaces list sends; else the page's.
-      .bg(this.slide?.bg ?? (shared("space.page")?.color ? tint(t.chrome, shared("space.page").color, 0.14, t.foreground) : t.chrome))
+      // Hosted, the page behind it is the background.
+      .when(!this.embed, (el) => el.bg(this.slide?.bg ?? (shared("space.page")?.color ? tint(t.chrome, shared("space.page").color, 0.14, t.foreground) : t.chrome)))
       .relative()
       .overflow_hidden()
       .text_size(13)
       // The line above it is the page's own, sliding with it, so spaces and agents read as one page.
-      .when(!collapsed, (el) => el.child(div().id(`ag-line-${pageId}`).absolute().top(0).h(1).w(W - 16).left(8 + off).spring("left", springy).bg(t.border)))
+      .when(!collapsed && !this.embed, (el) => el.child(div().id(`ag-line-${pageId}`).absolute().top(0).h(1).w(W - 16).left(8 + off).spring("left", springy).bg(t.border)))
+      .when(!collapsed && Boolean(this.embed), (el) => el.child(div().h(1).mx(8).flex_none().bg(t.border)))
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
@@ -640,7 +682,7 @@ export default class Agents extends View {
       // A new element per page (so the next page's list comes in from the side), sliding with the spaces list.
       .child(v_flex().id(`ag-list-${pageId}`).flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
         .relative().left(off).spring("left", springy)
-        .on_scroll_wheel((e, cx) => this.swipe(e)).children(rows))
+        .on_scroll_wheel((e, cx) => this.swipe(e, cx)).children(rows))
       // The page beside, in its own color: its line, heading and bots, in step with this one.
       .when(Boolean(besideRows), (el) => el.child(v_flex().id(`ag-beside-${this.slide.nb}`).absolute().top(0).bottom(0).w(W)
         .left(off + this.slide.dir * W).spring("left", springy)

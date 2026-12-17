@@ -25,7 +25,10 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "spaces-fold"
+                "mod": "spaces-fold",
+                "props": {
+                  "agents": true
+                }
               },
               "size": {
                 "weight": 1
@@ -52,7 +55,8 @@
               "size": {
                 "weight": 1
               },
-              "min": 90
+              "min": 90,
+              "hidden": true
             }
           ]
         },

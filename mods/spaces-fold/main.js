@@ -10,6 +10,9 @@
 // whose terminal was lost, and spaces with a bot busy lately show through a fold.
 
 import { View, div, svg, image } from "gpui-kit";
+// The agents list, hosted inside each page when the block's props say { agents: true }: a copy
+// of mods/agents-active/main.js (mods can't import from each other's folders).
+import Agents, { HUB } from "./agents.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -318,6 +321,13 @@ export default class Spaces extends View {
     try { this.lastIn = JSON.parse(localStorage.getItem("pages.last") ?? "{}") ?? {}; } catch { this.lastIn = {}; }
     this.pageOf = new Map(); // space -> its page (a project id, or LOOSE)
     this.pages = []; // page ids in list order
+    // Hosting the agents: one for the page shown, one for the page coming in.
+    this.hosting = props()?.agents === true;
+    if (this.hosting) {
+      this.agentsHere = cx.new(Agents, { embedded: true });
+      this.agentsBeside = cx.new(Agents, { embedded: true, beside: true, page: null });
+      HUB.onSwipe = (e, cx) => this.onSwipe(e, cx);
+    }
     // A swipe: dx while the fingers move, their speed, which axis they took, and the slide after.
     this.swipe = { live: false, axis: null, dx: 0, v: 0, at: 0, wheel: 0, out: 0, sliding: false };
     this.width = 260; // the list's width (layout px), for how far a page slides
@@ -1054,6 +1064,11 @@ export default class Spaces extends View {
     if (!id || id === this.page) return;
     this.page = id;
     localStorage.setItem("page", id);
+    // Say so now, not on the next render, so a hosted agents list changes in the same frame.
+    const ids = [...this.pageOf].filter(([, p]) => p === id).map(([sid]) => sid);
+    this.published = JSON.stringify([id, ids, this.pageColor(id)]);
+    setShared("space.page", { id, name: this.pageName(id), color: this.pageColor(id), spaces: ids });
+    this.syncHere();
     const rows = this.ordered().filter((r) => (r.project ?? LOOSE) === id);
     const target = rows.find((r) => r.w.id === this.lastIn[id]) ?? rows.find((r) => !r.tree) ?? rows[0];
     if (target && !target.w.active) { this.lastActive = target.w.id; run("space.select", { id: target.w.id }); }
@@ -1078,6 +1093,60 @@ export default class Spaces extends View {
     cx.notify();
   }
 
+  // Hosting the agents: each page is one sheet (its name, its spaces, a line, its agents), and the
+  // sheets sit side by side on one strip. Only the strip moves, so the whole page moves as one.
+  sheets(t, bg, list, beside, besideItems, option) {
+    const W = this.width;
+    const soft = this.swipe.sliding || !this.swipe.live;
+    const off = this.offset();
+    const sheet = (id, here, items, agentsView) => {
+      const c = this.pageColor(id);
+      const title = h_flex().id(`sheet-title-${id}`).gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold()
+        .text_color(c ? tint(t.foreground, c, 0.45, tint(t.chrome, c, 0.14, t.foreground)) : t.foreground)
+        .when(here && id !== LOOSE, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon").on_click(() => this.editPage(id)))
+        .child(this.pageIcon(id, t, 16)).child(div().truncate().child(this.pageName(id) || "Spaces"));
+      const spacesList = here
+        ? v_flex().id(`space-list-${id}`).flex_1().min_h(0).px(8).pb(10).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+          .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
+          .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
+          .on_mouse_up("left", (_e, cx) => { this.dropProject(cx); this.pressed = null; cx.notify(); })
+          .children(items)
+        : v_flex().flex_1().min_h(0).px(8).pb(10).overflow_hidden().children(items);
+      return v_flex().id(`sheet-${id}`).w(W).h_full().flex_none()
+        .child(h_flex().h(31).flex_none().pl(16).pr(96).items_center().child(title))
+        .child(spacesList)
+        .child(v_flex().flex_1().min_h(0).child(agentsView));
+    };
+    const here = sheet(this.page, true, list, this.agentsHere);
+    const next = beside ? sheet(beside.id, false, besideItems, this.agentsBeside) : null;
+    const pair = !next ? [here] : beside.dir > 0 ? [here, next] : [next, here];
+    const left = beside && beside.dir < 0 ? off - W : off;
+    return v_flex().id(`spaces-root-${bg}`).relative().overflow_hidden().size_full().min_h(0).bg(bg).text_size(13)
+      .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
+      .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
+      .child(div().relative().flex_1().min_h(0).w_full()
+        .child(h_flex().id(`strip-${this.page}-${beside?.id ?? "-"}-${beside?.dir ?? 0}`).absolute().top(0).bottom(0)
+          .left(left).w(W * pair.length).spring("left", { response: soft ? 230 : 55, damping: 1 })
+          .children(pair)))
+      .when(this.pages.length > 1 && option === "in_list", (el) => el.child(this.dock(t)))
+      // The header's buttons stay put over the moving pages.
+      .child(h_flex().absolute().top(0).right(0).h(31).pr(10).gap(0).items_center().text_color(t.dim)
+        .when(this.repos.length > 0, (el) => {
+          const all = this.repos.every((repo) => this.shut.has(repo));
+          return el.child(div().id("space-fold-all").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+            .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(all ? "Show all worktrees" : "Hide all worktrees")
+            .on_click((_e, cx) => this.fold(this.repos, !all, cx))
+            .child(svg(`mods/workspace-chrome/chevron-${all ? "right" : "down"}.svg`).size(13)));
+        })
+        .child(div().id("project-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+          .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("New project: a group of spaces")
+          .on_click(() => projectDialog({ mode: "name", heads: this.headList }))
+          .child(svg("mods/workspace-chrome/folder-plus.svg").size(14)))
+        .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+          .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click(() => this.newSpace())
+          .child(svg("mods/workspace-chrome/plus.svg").size(14))));
+  }
+
   // Pages on or off, and where the icons go: the layout's "pages" option (Settings > Look) when it
   // declares one, else this list's own switch.
   pagesOption() {
@@ -1087,7 +1156,7 @@ export default class Spaces extends View {
 
   // Whether the layout shows a block running mod `name`.
   hasMod(name) {
-    const find = (n) => (!n || typeof n !== "object" ? false : n.content?.mod === name || (n.children ?? []).some(find));
+    const find = (n) => (!n || typeof n !== "object" || n.hidden ? false : n.content?.mod === name || (n.children ?? []).some(find));
     return find(layout());
   }
 
@@ -1120,7 +1189,8 @@ export default class Spaces extends View {
     const phase = e.touch_phase;
     // The same event can arrive twice (the list and its block both listen): count it once.
     const sig = `${x}:${y}:${phase}`;
-    if (sig === this.swipeSig && now - this.swipeSigAt < 4) return;
+    if (e === this.swipeEvent || (sig === this.swipeSig && now - this.swipeSigAt < 4)) return;
+    this.swipeEvent = e;
     this.swipeSig = sig;
     this.swipeSigAt = now;
     if (phase === "started") { Object.assign(s, { live: true, axis: null, dx: 0, v: 0, at: now }); return; }
@@ -1140,7 +1210,7 @@ export default class Spaces extends View {
       const far = Math.abs(s.dx) > this.width * SWIPE_SHARE;
       const fast = Math.abs(s.v) > FLICK && Math.sign(s.v) === Math.sign(s.dx) && Math.abs(s.dx) > 12;
       if (phase === "ended" && (far || fast) && this.neighbour(by)) this.slide(by, cx);
-      else { s.dx = 0; cx.notify(); }
+      else { s.dx = 0; this.syncBeside(); cx.notify(); }
       return;
     }
     // Which way the fingers went first decides: sideways turns pages, up and down scrolls.
@@ -1153,7 +1223,22 @@ export default class Spaces extends View {
     s.v = s.v * 0.6 + (x / dt) * 0.4;
     s.at = now;
     s.dx += x;
+    this.syncBeside();
     cx.notify();
+  }
+
+  // The hosted agents for the page shown follow it.
+  syncHere() {
+    if (!this.hosting || this.hereShown === this.page) return;
+    this.hereShown = this.page;
+    this.agentsHere.set_props({ embedded: true, page: this.page });
+  }
+
+  // The hosted agents for the page coming in follow the page beside.
+  syncBeside() {
+    if (!this.hosting) return;
+    const id = this.besidePage()?.id ?? null;
+    if (id !== this.besideShown) { this.besideShown = id; this.agentsBeside.set_props({ embedded: true, beside: true, page: id }); }
   }
 
   neighbour(by) {
@@ -1179,6 +1264,7 @@ export default class Spaces extends View {
     // The color goes on from where the fingers left it to the next page's, over the slide.
     const from = s.live || s.dx ? blendAt(Math.abs(s.dx) / this.width) : 0;
     Object.assign(s, { sliding: true, target: next, dir: by, out: -by * this.width, dx: 0, blend: from, blendAt0: Date.now(), blendFrom: from });
+    this.syncBeside();
     const step = (cx) => {
       if (!s.sliding) return;
       s.blend = Math.min(1, s.blendFrom + (1 - s.blendFrom) * ((Date.now() - s.blendAt0) / 260));
@@ -1190,6 +1276,8 @@ export default class Spaces extends View {
     cx.timer.after(330, (cx) => {
       Object.assign(s, { sliding: false, target: null, out: 0 });
       this.goPage(next, cx);
+      this.syncHere();
+      this.syncBeside();
       cx.notify();
     });
   }
@@ -1739,6 +1827,15 @@ export default class Spaces extends View {
     const hue = paging ? this.pageColor(this.page) : null;
     // Keyed by the color: a new color is a new root, so the tint changes with the page at once.
     const bg = paging ? this.sidebarBg(t) : t.chrome;
+    if (paging && this.hosting && !collapsed) {
+      if (this.hereShown !== this.page) cx.timer.after(1, () => this.syncHere());
+      // The hosted agents redraw whenever this does (Herdr's live data changed), at most once per frame.
+      if (!this.agentsDue) {
+        this.agentsDue = true;
+        cx.timer.after(1, (cx) => { this.agentsDue = false; cx.notify(this.agentsHere); if (this.besideShown) cx.notify(this.agentsBeside); });
+      }
+      return this.sheets(t, bg, list, beside, besideItems, option);
+    }
     return v_flex().id(`spaces-root-${bg}`).relative().overflow_hidden().size_full().min_h(0).bg(bg).text_size(13)
       .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
       // Anywhere on the block, header and page icons too.
