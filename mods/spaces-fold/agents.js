@@ -7,7 +7,7 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 
 // When spaces-fold hosts this view, it puts its swipe handler here, so a swipe over the agents
 // reaches it directly (same event, same frame) instead of as a command.
-export const HUB = { onSwipe: null };
+export const HUB = { onSwipe: null, lists: new Set() };
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
 // Given the text color `fg`, it mixes in less when needed so text on it keeps a contrast of 7:1.
@@ -122,6 +122,8 @@ export default class Agents extends View {
       try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}") ?? {}; } catch { this.changed = {}; }
       try { this.hidden = JSON.parse(localStorage.getItem("hidden") ?? "{}") ?? {}; } catch { this.hidden = {}; }
       if (localStorage.getItem("past.open") !== "1") this.folded.add("past");
+      // The page hosting it can change it for a companion (the phone web version).
+      HUB.lists.add(this);
       // Hosted for the first time: bring over what the agents block remembered.
       if (!p.beside && !localStorage.getItem("agents.moved")) {
         cx.spawn(async (cx) => {

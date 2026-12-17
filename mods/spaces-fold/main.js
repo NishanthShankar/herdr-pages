@@ -389,6 +389,8 @@ export default class Spaces extends View {
         // The page picker (bound to a key in keys.json: "cmd-k": "spaces-fold.pick").
         else if (c === "pick") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
         // The spaces of the page shown ("cmd-j": "spaces-fold.pick-space").
+        // From a companion (the phone web version): web-<url-encoded JSON>, see fromWeb.
+        else if (c.startsWith("web-")) this.fromWeb(c.slice(4), cx);
         else if (c === "pick-space") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { spacePicker: this.currentPage() } });
       }
     });
@@ -1308,6 +1310,38 @@ export default class Spaces extends View {
   // A project's editor: tick its spaces, rename it, set its icon, delete it.
   editPage(id) {
     if (id && id !== LOOSE) projectDialog({ mode: "spaces", id, heads: this.headList });
+  }
+
+  // Changes a companion asks for, as {a, ...}: hide or bring back a bot in Recent, move a space
+  // to a project, rename or recolor a project, or make a space that joins a project.
+  fromWeb(raw, cx) {
+    let m;
+    try { m = JSON.parse(decodeURIComponent(raw)); } catch { return; }
+    if (!m || typeof m !== "object") return;
+    if (m.a === "hide" && typeof m.t === "string") {
+      for (const l of HUB.lists) {
+        if (m.out) l.hidden[m.t] = Date.now(); else delete l.hidden[m.t];
+        localStorage.setItem("hidden", JSON.stringify(l.hidden));
+      }
+      if (this.agentsHere) cx.notify(this.agentsHere);
+      if (this.agentsBeside) cx.notify(this.agentsBeside);
+    } else if (m.a === "assign" && typeof m.space === "string") {
+      assign(m.space, m.page && m.page !== LOOSE ? m.page : null);
+    } else if (m.a === "project" && typeof m.id === "string") {
+      const set = {};
+      if (typeof m.name === "string" && m.name.trim()) set.name = m.name.trim();
+      if (m.color === null || (typeof m.color === "string" && /^#[0-9a-f]{6}$/i.test(m.color))) set.color = m.color;
+      saveProjects(projects().map((p) => (p.id === m.id ? { ...p, ...set } : p)));
+    } else if (m.a === "newspace") {
+      const page = typeof m.page === "string" && m.page !== LOOSE ? m.page : null;
+      if (page) this.adopt = { page, known: new Set(spaces().map((s) => s.id)), at: Date.now() };
+      const args = {};
+      for (const k of ["name", "folder", "machine", "task"]) if (typeof m[k] === "string") args[k] = m[k];
+      if (Array.isArray(m.argv)) args.argv = m.argv;
+      args.focus = false;
+      run("space.new", args);
+    }
+    cx.notify();
   }
 
   // A new space from this page's buttons joins its project.
