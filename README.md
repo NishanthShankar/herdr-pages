@@ -7,6 +7,7 @@ Fold a repo's worktrees away in [Herdr](https://herdr.dev)'s Spaces sidebar. Cli
 It also adds:
 
 - **Projects.** Named groups of spaces, even from different repos. Create one with the folder button in the Spaces header, then tick its spaces or drag them onto it. Each connected machine's row has its own folder button, for a project that starts there. Drag a project by its name to reorder it. A project folds like a repo does, and shows the favicon found in its spaces' repos (or an emoji or image you set).
+- **Pages.** One project per page, like Arc's spaces. Swipe sideways with two fingers to move between projects: the list follows your fingers and slides to the next page when you let go. Each page lists only its project's spaces, and only the machines they are on. A row of page icons switches pages with a click, edits a project with a right-click, and takes a space dragged onto it. A page with a bot waiting on you blinks. Spaces in no project share the last page. Going to a space from anywhere else turns to its page, and new spaces join the page you are on. Projects with the same name merge into one.
 - **Revive.** When bots are lost to a crash, a reboot or a dead battery, their repo and project rows show a red count. One click resumes each bot in its own terminal, a right-click dismisses the count.
 - **Busy bots stay visible.** A space or worktree whose bot is working, waiting on you, or changed state in the last 10 minutes shows through a folded repo or project.
 
@@ -26,6 +27,30 @@ herdr-app do layout.clone '{"name":"main","as":"my-main"}'
 ```
 
 In `~/.config/herdr-app/layouts/my-main.json`, change the `spaces` block's `"mod": "spaces"` to `"mod": "spaces-fold"`.
+
+## Pages setup
+
+Pages work on their own: the icons then sit under the spaces, and the header's stack button turns pages on and off. For the Arc look, add the `pages-dock` mod too (`cp -R herdr-spaces-fold/mods/pages-dock ~/.config/herdr-app/mods/`) and give your layout a block for it, with a choice in Settings > Look:
+
+```json
+{ "id": "pages-dock-top", "type": "block", "content": { "mod": "pages-dock" }, "size": { "px": 46 }, "hidden": true }
+```
+
+```json
+"options": {
+  "pages": {
+    "kind": "choice", "label": "Pages", "default": "above_agents",
+    "choices": [
+      { "value": "off", "label": "Off" },
+      { "value": "above_agents", "label": "Icons above agents" },
+      { "value": "in_list", "label": "Icons under the spaces" }
+    ],
+    "set": { "above_agents": { "pages-dock-top": { "hidden": false } } }
+  }
+}
+```
+
+Put the block where you want the icons (above the agents block, or at the foot of the sidebar). An agents list can show only the page's bots by reading the shared value `space.page` (`{ id, name, spaces }`), and can pass its own swipes to the list with `run("spaces-fold.swipe:<dx>:<dy>:<phase>")`. `spaces-fold.page-next` and `spaces-fold.page-prev` can be bound to keys.
 
 ## Notes
 

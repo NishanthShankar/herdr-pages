@@ -11,7 +11,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome } from "herdr";
+import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -85,6 +85,13 @@ function reviveCommand(bot, alone) {
 // How long after a bot's last change of state its space still shows through a folded
 // project or folded worktrees.
 const RECENT = 10 * 60000;
+// Pages: one project per page, like Arc's spaces. Spaces in no project share the last page.
+const LOOSE = "loose";
+// A swipe turns the page when let go past this share of the list's width, or quickly (px/ms).
+const SWIPE_SHARE = 0.28;
+const FLICK = 0.5;
+// A sideways wheel (no fingers on a trackpad) turns the page after this many px.
+const WHEEL = 90;
 // A terminal's space as spaces() names it (another machine's ids carry its name).
 const spaceOf = (t) => {
   const id = t.labels?.["herdr.space"];
@@ -109,6 +116,23 @@ const dropLine = (edge, t) => div().absolute().left(0).right(0).h(2).bg(t.accent
 function homeOf(p, known) {
   const away = p.spaces.find((id) => id.includes("/"))?.split("/")[0];
   return [p.spaces.length ? away : p.machine, p.machine].find((m) => known.includes(m)) ?? null;
+}
+// Projects with the same name are one project, whatever machines its spaces are on:
+// the later ones' spaces join the first, and the later ones go. True when it changed any.
+function mergeSameNames() {
+  const all = projects();
+  const key = (p) => (p.name ?? "").trim().toLowerCase();
+  const out = [];
+  let changed = false;
+  for (const p of all) {
+    const first = key(p) && out.find((k) => key(k) === key(p));
+    if (!first) { out.push({ ...p }); continue; }
+    first.spaces = [...new Set([...first.spaces, ...p.spaces])];
+    if (!first.icon && p.icon) first.icon = p.icon;
+    changed = true;
+  }
+  if (changed) saveProjects(out);
+  return changed;
 }
 const projectOf = (space) => projects().find((p) => p.spaces.includes(space))?.id ?? null;
 // Puts a space in project `id`, out of any other (null: out of all).
@@ -213,6 +237,31 @@ export default class Spaces extends View {
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.paging = localStorage.getItem("pages.on") !== "0";
+    this.page = localStorage.getItem("page") || null;
+    try { this.lastIn = JSON.parse(localStorage.getItem("pages.last") ?? "{}") ?? {}; } catch { this.lastIn = {}; }
+    this.pageOf = new Map(); // space -> its page (a project id, or LOOSE)
+    this.pages = []; // page ids in list order
+    // A swipe: dx while the fingers move, their speed, which axis they took, and the slide after.
+    this.swipe = { live: false, axis: null, dx: 0, v: 0, at: 0, wheel: 0, out: 0, sliding: false };
+    this.width = 260; // the list's width (layout px), for how far a page slides
+    // "spaces-fold.page-next" / "page-prev": from the agents panel's swipes, or a key in keys.json.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "page-next" || c === "page-prev") this.turnPage(c === "page-next" ? 1 : -1, cx);
+        // A swipe over another block (agents, page icons), passed on as swipe:<x>:<y>:<phase>.
+        else if (c.startsWith("swipe:")) {
+          const [, x, y, phase] = c.split(":");
+          this.onSwipe({ delta: { x: Number(x) || 0, y: Number(y) || 0 }, touch_phase: phase }, cx);
+        }
+        // From the pages-dock block: go to a page, move a dragged space there, edit its project.
+        else if (c.startsWith("go-")) this.goPage(c.slice(3), cx);
+        else if (c.startsWith("drop-")) this.dropOnPage(c.slice(5), cx);
+        else if (c.startsWith("edit-")) this.editPage(c.slice(5));
+      }
+    });
+    this.adopt = null; // { page, known, at }: a space made from a page joins it
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
@@ -363,6 +412,13 @@ export default class Spaces extends View {
     if (!name) return;
     const icon = this.iconText.trim();
     if (pj.id) { saveProjects(projects().map((p) => (p.id === pj.id ? { ...p, name, icon } : p))); return; }
+    // A name already in use joins that project instead of making a second one.
+    const same = projects().find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    if (same) {
+      if (pj.add) assign(pj.add, same.id);
+      projectDialog({ mode: "spaces", id: same.id, heads: pj.heads ?? [], machine: pj.machine });
+      return;
+    }
     const id = `pj${Date.now().toString(36)}`;
     saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(pj.machine ? { machine: pj.machine } : {}) }]);
     projectDialog({ mode: "spaces", id, heads: pj.heads ?? [], machine: pj.machine });
@@ -697,8 +753,202 @@ export default class Spaces extends View {
       this.ordering.machines = [...moved];
     }
     this.repos = [...placed].filter((repo) => out.some((r) => r.tree && r.g.repo === repo));
+    // Pages in list order: projects as their spaces come, then empty ones, then the loose spaces.
+    this.pageOf = new Map(out.map((r) => [r.w.id, r.project ?? LOOSE]));
+    const seen = [...new Set(out.map((r) => r.project).filter(Boolean))];
+    const known = new Set(projects().map((p) => p.id));
+    this.pages = [...seen.filter((id) => known.has(id)), ...projects().map((p) => p.id).filter((id) => !seen.includes(id)), ...(out.some((r) => !r.project) ? [LOOSE] : [])];
     // A folded repo's worktrees hide, except the one you are in and those with a bot busy lately.
     return out.filter(r => this.shown.has(r.w.id) && !(r.tree && this.shut.has(r.g.repo) && !r.w.active && !this.recent.has(r.w.id)));
+  }
+
+  // The page shown: the saved one while it exists, else the first.
+  currentPage() {
+    if (!this.pages.includes(this.page)) this.page = this.pages[0] ?? null;
+    return this.page;
+  }
+
+  pageName(id) {
+    return id === LOOSE ? "Other spaces" : projects().find((p) => p.id === id)?.name ?? "";
+  }
+
+  // Shows page `id` and goes to the space last used there (else its first).
+  goPage(id, cx) {
+    if (!id || id === this.page) return;
+    this.page = id;
+    localStorage.setItem("page", id);
+    const rows = this.ordered().filter((r) => (r.project ?? LOOSE) === id);
+    const target = rows.find((r) => r.w.id === this.lastIn[id]) ?? rows.find((r) => !r.tree) ?? rows[0];
+    if (target && !target.w.active) { this.lastActive = target.w.id; run("space.select", { id: target.w.id }); }
+    cx.notify();
+  }
+
+  // The next (1) or previous (-1) page.
+  turnPage(by, cx) {
+    if (!this.paging) return;
+    if (this.neighbour(by)) this.slide(by, cx);
+  }
+
+  // A click on a page's icon: a space being dragged moves to its project (the loose page: out
+  // of any); otherwise it goes to that page.
+  dropOnPage(id, cx) {
+    const from = this.pressed;
+    this.pressed = null;
+    this.over = null;
+    if (!from) { this.goPage(id, cx); return; }
+    this.wanted = null;
+    assign(this.heads.get(from) ?? from, id === LOOSE ? null : id);
+    cx.notify();
+  }
+
+  // Pages on or off, and where the icons go: the layout's "pages" option (Settings > Look) when it
+  // declares one, else this list's own switch.
+  pagesOption() {
+    const v = layoutOptions()?.pages;
+    return typeof v === "string" ? v : null;
+  }
+
+  // The id of the layout's block that runs pages-dock, if there is one: the icons go there instead.
+  dockBlock() {
+    const find = (n) => (!n || typeof n !== "object" ? null : n.content?.mod === "pages-dock" ? n.id : (n.children ?? []).map(find).find(Boolean) ?? null);
+    return find(layout());
+  }
+
+  // A project's editor: tick its spaces, rename it, set its icon, delete it.
+  editPage(id) {
+    if (id && id !== LOOSE) projectDialog({ mode: "spaces", id, heads: this.headList });
+  }
+
+  // A new space from this page's buttons joins its project.
+  newSpace(machine) {
+    const page = this.paging ? this.page : null;
+    if (page && page !== LOOSE) this.adopt = { page, known: new Set(spaces().map((s) => s.id)), at: Date.now() };
+    run("space.new", machine === undefined ? {} : { machine });
+  }
+
+  // Two fingers sideways on a trackpad turn the page, as in Arc: the list follows the fingers
+  // one to one, and on letting go it slides to the next page (far or fast enough) or back.
+  // A sideways mouse wheel, with no fingers to follow, turns it once it has gone WHEEL px.
+  onSwipe(e, cx) {
+    const s = this.swipe;
+    if (!this.paging || this.pages.length < 2) return;
+    const now = Date.now();
+    const { x, y } = e.delta;
+    const phase = e.touch_phase;
+    if (phase === "started") { Object.assign(s, { live: true, axis: null, dx: 0, v: 0, at: now }); return; }
+    if (!s.live) {
+      // No fingers down: a wheel, or a swipe's momentum after letting go (ignored).
+      if (phase !== "moved" || Math.abs(x) <= Math.abs(y) || s.sliding) return;
+      if (now - s.at > 300) s.wheel = 0;
+      s.at = now;
+      s.wheel += x;
+      if (Math.abs(s.wheel) >= WHEEL) { const by = s.wheel < 0 ? 1 : -1; s.wheel = 0; s.at = now + 400; this.turnPage(by, cx); }
+      return;
+    }
+    if (phase === "ended" || phase === "cancelled") {
+      s.live = false;
+      if (s.axis !== "x") return;
+      const by = s.dx < 0 ? 1 : -1;
+      const far = Math.abs(s.dx) > this.width * SWIPE_SHARE;
+      const fast = Math.abs(s.v) > FLICK && Math.sign(s.v) === Math.sign(s.dx) && Math.abs(s.dx) > 12;
+      if (phase === "ended" && (far || fast) && this.neighbour(by)) this.slide(by, cx);
+      else { s.dx = 0; cx.notify(); }
+      return;
+    }
+    // Which way the fingers went first decides: sideways turns pages, up and down scrolls.
+    if (!s.axis) {
+      if (Math.abs(x) + Math.abs(y) < 2) return;
+      s.axis = Math.abs(x) > Math.abs(y) ? "x" : "y";
+    }
+    if (s.axis !== "x" || s.sliding) return;
+    const dt = Math.max(1, now - s.at);
+    s.v = s.v * 0.6 + (x / dt) * 0.4;
+    s.at = now;
+    s.dx += x;
+    cx.notify();
+  }
+
+  neighbour(by) {
+    return this.pages[this.pages.indexOf(this.currentPage()) + by] ?? null;
+  }
+
+  // Where the list sits now: with the fingers (held back past the first or last page),
+  // or sliding out and in between pages.
+  offset() {
+    const s = this.swipe;
+    if (s.sliding) return s.out;
+    if (!s.live || s.axis !== "x") return 0;
+    const edge = !this.neighbour(s.dx < 0 ? 1 : -1);
+    return edge ? Math.sign(s.dx) * Math.min(40, Math.abs(s.dx) * 0.25) : s.dx;
+  }
+
+  // The old page slides out to the side, the next comes in from the other.
+  slide(by, cx) {
+    const s = this.swipe;
+    const next = this.neighbour(by);
+    if (!next || s.sliding) return;
+    s.sliding = true;
+    s.out = -by * this.width;
+    s.dx = 0;
+    cx.notify();
+    cx.timer.after(110, (cx) => {
+      this.goPage(next, cx);
+      s.out = by * this.width * 0.6; // the new list (a new element) starts here, unanimated
+      cx.notify();
+      cx.timer.after(20, (cx) => { s.out = 0; cx.notify(); cx.timer.after(260, (cx) => { s.sliding = false; cx.notify(); }); });
+    });
+  }
+
+  // The page's spaces' most urgent waiting state: "blocked", "done" (finished, unseen), or null.
+  waitingOn(id) {
+    let best = null;
+    for (const s of spaces()) {
+      if (this.pageOf.get(s.id) !== id) continue;
+      if (s.status === "blocked") return "blocked";
+      if (s.status === "done") best = "done";
+    }
+    return best;
+  }
+
+  // A page's icon: the project's picture or emoji, else a folder; the loose page gets a stack.
+  pageIcon(id, t, size) {
+    if (id === LOOSE) return svg("mods/workspace-chrome/files.svg").size(size - 6).text_color(t.muted);
+    const p = projects().find((k) => k.id === id);
+    const pic = this.icons[id]?.file;
+    if (pic) return image(pic).size(size).rounded(5);
+    if (p?.icon && !isPath(p.icon)) return div().text_size(size - 6).child(p.icon);
+    return svg("mods/workspace-chrome/folder.svg").size(size - 6).text_color(t.muted);
+  }
+
+  // The row of page icons under the list: click one to go there, drop a space on one to move it there.
+  // A page with a bot waiting on you blinks.
+  dock(t) {
+    const cur = this.currentPage();
+    return h_flex().id("pages-dock").flex_none().flex_wrap().justify_center().gap(4).px(8).py(7).border_t(1).border_color(t.border)
+      .children(this.pages.map((id) => {
+        const wait = id === cur ? null : this.waitingOn(id);
+        const color = wait === "blocked" ? t.blocked : t.done;
+        return div().id(`page-${id}`).relative().size(28).flex_none().flex().items_center().justify_center().rounded(7).cursor_pointer()
+          .when(id === cur, (el) => el.bg(t.selected).border_1().border_color(t.accent))
+          .when(id !== cur, (el) => el.hover((s) => s.bg(t.hover)))
+          .tooltip(`${this.pageName(id)}${wait ? (wait === "blocked" ? " · needs you" : " · a bot finished") : ""}${id === LOOSE ? "" : ". Right-click to edit."}`)
+          .on_mouse_down("right", () => this.editPage(id))
+          .on_mouse_up("left", (_e, cx) => this.dropOnPage(id, cx))
+          .child(div().when(Boolean(wait), (el) => el.loop("opacity", { from: 0.25, to: 1, period: 1000 })).child(this.pageIcon(id, t, 18)))
+          .when(Boolean(wait), (el) => el.child(div().absolute().top(-2).right(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color)
+            .loop("opacity", { from: 0.35, to: 1, period: 1000 })));
+      }));
+  }
+
+  // An empty page: a way to fill it.
+  emptyPage(t, page) {
+    return v_flex().id("page-empty").px(10).py(14).gap(8).text_size(12).text_color(t.dim)
+      .child(div().child("No spaces here yet."))
+      .child(h_flex().id("page-empty-new").h(28).px(8).gap(7).items_center().rounded(7).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click(() => this.newSpace(homeOf(projects().find((p) => p.id === page) ?? { spaces: [] }, this.machines.map((m) => m.name)) ?? ""))
+        .child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space"))
+      .child(div().child("Or drag a space from another page onto this page's icon below."));
   }
 
   // What a row moves with when projects are dragged: its project, else its top space.
@@ -764,7 +1014,9 @@ export default class Spaces extends View {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
-    const rows = this.ordered();
+    const paged = this.paging && !collapsed;
+    const page = paged ? this.currentPage() : null;
+    const rows = this.ordered().filter((r) => !paged || (r.project ?? LOOSE) === page);
     // A line between projects, and between a project and the loose spaces around it.
     const rule = () => div().h(1).flex_none().mx(8).my(7).bg(t.foreground + "38");
     const draw = (r) => (r.rule ? rule() : r.head ? this.projectRow(r, t) : collapsed ? this.compact(r, t) : this.row(r, t));
@@ -772,7 +1024,8 @@ export default class Spaces extends View {
     // and the spaces or worktrees with a bot busy lately.
     // Projects with nothing listed anywhere head their machine's rows, to be filled.
     const projected = (mine, m) => {
-      if (collapsed) return mine;
+      // A page is one project: no project rows or dividers on it.
+      if (collapsed || paged) return mine;
       const all = projects();
       const items = all.filter((p) => this.homes.get(`project:${p.id}`) === m && !rows.some((r) => r.project === p.id))
         .flatMap((p, n) => [...(n ? [{ rule: true }] : []), { head: p, members: [] }]);
@@ -794,7 +1047,11 @@ export default class Spaces extends View {
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    // On a page, only the machines its spaces are on (or, empty, the one it was made on).
+    const home = paged && page !== LOOSE ? homeOf(projects().find((p) => p.id === page) ?? { spaces: [] }, this.machines.map((m) => m.name)) : null;
+    const remote = paged
+      ? [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...(!rows.length && home ? [home] : [])])].sort()
+      : [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     this.homes = new Map(projects().map((p) => [`project:${p.id}`, homeOf(p, remote)]));
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -802,13 +1059,14 @@ export default class Spaces extends View {
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    if (paged && !rows.length && !remote.length) return [this.emptyPage(t, page)];
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       const items = projected(rows, null);
       this.activeAt = items.findIndex(r => r.w?.active);
       return items.map(draw);
     }
-    const machineNames = [null, ...remote];
+    const machineNames = paged && !rows.some((r) => !r.w.machine) ? remote : [null, ...remote];
     return machineNames.flatMap((m) => {
       const mine = projected(rows.filter((r) => (r.w.machine ?? null) === m), m);
       const repair = this.reconnecting[m];
@@ -847,12 +1105,12 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); projectDialog({ mode: "name", heads: this.headList, machine: m ?? undefined }); })
             .child(svg("mods/workspace-chrome/folder-plus.svg").size(12))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.newSpace(m ?? ""); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("space.new", { machine: m ?? "" }))
+        .on_click(() => this.newSpace(m ?? ""))
         .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
@@ -1066,8 +1324,49 @@ export default class Spaces extends View {
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
-  render() {
+  // Pages follow the space you go to (from an agent, a key, another mod), remember it,
+  // adopt spaces made from a page, and tell other mods which spaces the page holds.
+  trackPage(sp, cx) {
+    this.ordered();
+    if (this.adopt) {
+      const born = sp.find((s) => !this.adopt.known.has(s.id));
+      if (born) { assign(born.id, this.adopt.page); this.adopt = null; }
+      else if (Date.now() - this.adopt.at > 15000) this.adopt = null;
+    }
+    const active = sp.find((s) => s.active)?.id;
+    const page = active && this.pageOf.get(active);
+    if (active && active !== this.lastActive) {
+      this.lastActive = active;
+      if (page && page !== this.page) { this.page = page; localStorage.setItem("page", page); }
+    }
+    if (active && page && page === this.page && this.lastIn[page] !== active) {
+      this.lastIn[page] = active;
+      localStorage.setItem("pages.last", JSON.stringify(this.lastIn));
+    }
+    const cur = this.currentPage();
+    const ids = [...this.pageOf].filter(([, p]) => p === cur).map(([id]) => id);
+    const key = JSON.stringify([cur, ids]);
+    if (key !== this.published) {
+      this.published = key;
+      cx.timer.after(1, () => setShared("space.page", { id: cur, name: this.pageName(cur), spaces: ids }));
+    }
+    // Every page, for the pages-dock block.
+    const all = this.pages.map((id) => {
+      const p = projects().find((k) => k.id === id);
+      return { id, name: this.pageName(id), loose: id === LOOSE, file: this.icons[id]?.file ?? null,
+        emoji: p?.icon && !isPath(p.icon) ? p.icon : null, spaces: [...this.pageOf].filter(([, k]) => k === id).map(([s]) => s) };
+    });
+    const pagesKey = JSON.stringify([cur, all]);
+    if (pagesKey !== this.publishedPages) {
+      this.publishedPages = pagesKey;
+      cx.timer.after(1, () => setShared("space.pages", { cur, list: all }));
+    }
+  }
+
+  render(cx) {
     const t = theme();
+    const option = this.pagesOption();
+    if (option) this.paging = option !== "off";
     if (props()?.project) return this.projectOverlay(t);
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
@@ -1082,6 +1381,13 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    // Two projects renamed to one name (or made before this rule) become one.
+    if (!this.merging && projects().some((p, i, all) => all.findIndex((k) => k.name.trim().toLowerCase() === p.name.trim().toLowerCase()) !== i)) {
+      this.merging = true;
+      cx.timer.after(1, () => { mergeSameNames(); this.merging = false; });
+    }
+    const paging = this.paging && !collapsed;
+    if (paging) this.trackPage(sp, cx);
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
@@ -1091,9 +1397,30 @@ export default class Spaces extends View {
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+      .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
+      // Anywhere on the block, header and page icons too.
+      .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child("Spaces"))
+        .when(!collapsed && !paging, el => el.child("Spaces"))
+        // On a page, its name and icon say where you are.
+        // Click it to edit the project: its spaces, name, icon.
+        .when(paging, el => el.child(h_flex().id("page-title").gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(t.foreground)
+          .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon")
+            .on_click(() => this.editPage(this.page)))
+          .child(this.pageIcon(this.page, t, 16)).child(div().truncate().child(this.pageName(this.page) || "Spaces"))))
+        .when(!collapsed && !option, el => el.child(div().id("pages-toggle").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+          .text_color(paging ? t.accent : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(paging ? "Show every project in one list" : "One project per page: swipe sideways with two fingers to change")
+          .on_click((_e, cx) => {
+            this.paging = !this.paging;
+            localStorage.setItem("pages.on", this.paging ? "1" : "0");
+            if (!this.paging) { this.published = null; this.publishedPages = null; cx.timer.after(1, () => { setShared("space.page", null); setShared("space.pages", null); }); }
+            // The layout's pages-dock block, if it has one, shows only with pages.
+            if (this.dockBlock()) run(this.paging ? "layout.show" : "layout.hide", { id: this.dockBlock() });
+            cx.notify();
+          })
+          .child(svg("mods/workspace-chrome/layers.svg").size(14))))
         .when(!collapsed, el => el.child(div().flex_1()))
         .when(!collapsed && this.repos.length > 0, el => {
           const all = this.repos.every((repo) => this.shut.has(repo));
@@ -1109,12 +1436,22 @@ export default class Spaces extends View {
           .on_click(() => projectDialog({ mode: "name", heads: this.headList }))
           .child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+          .on_click(() => this.newSpace()).child(svg("mods/workspace-chrome/plus.svg").size(14))))
+      .child(v_flex().id(paging ? `space-list-${this.page}` : "space-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         // On a divider or below the rows, a dragged project still lands where the line is.
         .on_mouse_up("left", (_e, cx) => { this.dropProject(cx); this.pressed = null; cx.notify(); })
-        .children(list));
+        // The list leans with the fingers while a swipe builds up.
+        // Natively sprung: quick behind the fingers, softer when it slides or settles.
+        .when(paging, el => {
+          const off = this.offset();
+          const soft = this.swipe.sliding || !this.swipe.live;
+          return el.relative().left(off).opacity(1 - Math.min(0.6, Math.abs(off) / this.width))
+            .spring("left", { response: soft ? 230 : 55, damping: 1 })
+            .spring("opacity", { response: soft ? 230 : 55, damping: 1 });
+        })
+        .children(list))
+      .when(paging && this.pages.length > 1 && (option ? option === "in_list" : !this.dockBlock()), el => el.child(this.dock(t)));
   }
 }
