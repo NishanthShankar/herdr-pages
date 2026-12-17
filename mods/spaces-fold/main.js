@@ -621,18 +621,24 @@ export default class Spaces extends View {
       ? h_flex().px(4).pt(2).pb(8).gap(8).items_center()
         .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
         .child(div().flex_1().min_w(0).child(Input.new(this.search).h(30).px(8).rounded(7).border_1().border_color(t.accent).bg(t.background).text_size(13).text_color(t.foreground)))
-        .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Esc"))
-      : h_flex().px(8).pt(4).pb(8).gap(7).items_center().text_size(11.5).text_color(t.dim).child(title).child(div().flex_1()).child(hint);
+        .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Tab or Esc: back"))
+      : h_flex().px(8).pt(2).pb(8).gap(8).items_center().text_size(11.5).text_color(t.dim).child(title).child(div().flex_1())
+        .when(Boolean(hint), (el) => el.child(div().flex_none().child(hint)))
+        // The way to search, said plainly: a Tab keycap and what it does.
+        .child(h_flex().flex_none().h(26).pl(4).pr(9).gap(6).items_center().rounded(7).bg(t.raised).border_1().border_color(t.accent + "88")
+          .child(div().px(6).h(18).flex().items_center().rounded(4).bg(t.background).border_1().border_color(t.border)
+            .text_size(11).font_semibold().text_color(t.foreground).child("Tab"))
+          .child(div().text_size(12).font_medium().text_color(t.foreground).child("to search")));
   }
 
   // Keys while searching: arrows move, Enter opens, Esc leaves the search. True when taken.
   searchKeys(k, count, go, cx) {
     if (!this.searching) return false;
-    if (k === "escape") { this.searching = false; this.query = ""; this.search.set_value(""); this.at = 0; this.handle.focus(); }
+    // Esc or Tab again: back to keys (Tab toggles search).
+    if (k === "escape" || k === "tab") { this.searching = false; this.query = ""; this.search.set_value(""); this.at = 0; this.handle.focus(); }
     else if (k === "down") this.at = (this.at + 1) % Math.max(1, count);
     else if (k === "up") this.at = (this.at + Math.max(1, count) - 1) % Math.max(1, count);
     else if (k === "enter") { go(this.at); return true; }
-    else if (k === "tab") {}
     else return true; // typing: the field has it
     cx.stop_propagation();
     cx.notify();
@@ -689,7 +695,7 @@ export default class Spaces extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(this.searchRow(t, "Go to a project", "Press Tab to search · →: its spaces"))
+      .child(this.searchRow(t, "Go to a project", "→ its spaces"))
       .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No project matches." : "No projects yet.")))
       .children(list.map((p, i) => {
         const sts = (p.spaces ?? []).map((id) => status.get(id));
@@ -749,7 +755,7 @@ export default class Spaces extends View {
       })
       .child(this.searchRow(t, h_flex().gap(7).min_w(0).items_center()
         .when(Boolean(page), (el) => el.child(div().size(8).rounded(4).bg(page.color ?? t.dim)))
-        .child(div().truncate().child(`Spaces in ${page?.name ?? "this project"}`)), "Press Tab to search · ←: projects"))
+        .child(div().truncate().child(`Spaces in ${page?.name ?? "this project"}`)), "← projects"))
       .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No space matches." : "No spaces here yet.")))
       .children(list.map((s, i) => {
         const colors = shared("space.colors") ?? {};
