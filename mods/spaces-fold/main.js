@@ -1076,6 +1076,12 @@ export default class Spaces extends View {
     return typeof v === "string" ? v : null;
   }
 
+  // Whether the layout shows a block running mod `name`.
+  hasMod(name) {
+    const find = (n) => (!n || typeof n !== "object" ? false : n.content?.mod === name || (n.children ?? []).some(find));
+    return find(layout());
+  }
+
   // The id of the layout's block that runs pages-dock, if there is one: the icons go there instead.
   dockBlock() {
     const find = (n) => (!n || typeof n !== "object" ? null : n.content?.mod === "pages-dock" ? n.id : (n.children ?? []).map(find).find(Boolean) ?? null);
@@ -1663,6 +1669,11 @@ export default class Spaces extends View {
     }
     const paging = this.paging && !collapsed;
     if (paging) this.trackPage(sp, cx);
+    // The agents list slides with this one, as one pane: tell it where this list sits.
+    if (this.hasMod("agents-active")) {
+      const slide = `${Math.round(paging ? this.offset() : 0)}:${this.swipe.sliding || !this.swipe.live ? 1 : 0}`;
+      if (slide !== this.sentSlide) { this.sentSlide = slide; cx.timer.after(1, () => run(`agents-active.slide:${slide}`)); }
+    }
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;

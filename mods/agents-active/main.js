@@ -3,7 +3,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, nextCommand } from "herdr";
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
 // Given the text color `fg`, it mixes in less when needed so text on it keeps a contrast of 7:1.
@@ -105,6 +105,18 @@ export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu || props()?.pinMenu) return;
     this.folded = new Set();
+    // The spaces list's page slide, so this list moves with it as one pane:
+    // "agents-active.slide:<offset px>:<soft 0|1>".
+    this.slide = { off: 0, soft: true };
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (!c.startsWith("slide:")) continue;
+        const [, off, soft] = c.split(":");
+        this.slide = { off: Number(off) || 0, soft: soft === "1" };
+        cx.notify();
+      }
+    });
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -605,7 +617,11 @@ export default class Agents extends View {
         el.child(div().px(12).text_size(12).text_color(t.dim).child(agents().length ? "No agents from the last 48 hours." : "No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
       // The list scrolls, and a scrolling element keeps the wheel: it passes swipes on itself.
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
+      // A new element per page (so the next page's list comes in from the side), sliding with the spaces list.
+      .child(v_flex().id(`ag-list-${shared("space.page")?.id ?? "all"}`).flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
+        .relative().left(this.slide?.off ?? 0).opacity(1 - Math.min(0.6, Math.abs(this.slide?.off ?? 0) / 260))
+        .spring("left", { response: this.slide?.soft === false ? 55 : 230, damping: 1 })
+        .spring("opacity", { response: this.slide?.soft === false ? 55 : 230, damping: 1 })
         .on_scroll_wheel((e, cx) => this.swipe(e)).children(rows))
       .when(collapsed, (el) =>
         el.child(
