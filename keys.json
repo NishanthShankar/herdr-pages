@@ -1,0 +1,5 @@
+{
+  "global": {
+    "cmd-k": "spaces-fold.pick"
+  }
+}

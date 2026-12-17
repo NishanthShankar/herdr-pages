@@ -14,6 +14,10 @@ Arc-style spaces for Herdr's sidebar. Spaces are grouped into projects, and the 
 - **Commands** (to `nextCommand()`): `page-next`, `page-prev`, `go-<id>`, `drop-<id>` (a space being dragged moves to that page's project, else go there), `edit-<id>` (the spaces checklist), `name-<id>` (the Rename window), `swipe:<dx>:<dy>:<phase>` (another block's swipe event).
 - **Settings.** The layout's `pages` option (choice): `off`, `above_agents`, `bottom`, `in_list`. Its `set` shows the `pages-dock-top` block (above agents) or the `pages-dock` block (foot) and hides `sidebar-footer` for `bottom`. Without the option, a header button toggles pages and the icons draw under the spaces.
 
+## Switcher
+
+- `spaces-fold.pick` (in `keys.json`: `"cmd-k": "spaces-fold.pick"`) opens a 380px dialog, "Go to a project": a 36px row per page with its 22px icon tile (its color at 35% over the chrome), its name (semibold when current), a dot when a bot waits on it, and a 20px key badge. Keys by position: `1234qwerasdfzxcv5678tyuighjkbn` (30); later pages have none. A key goes there at once; up and down move the highlight (starting on the current page), Enter goes, Esc closes.
+
 ## Page icons (`pages-dock`)
 
 - 46px block. At the bottom: a 28px `+` (Add machine: `mod.open machine-add`) on the left, a 28px gear (Settings: `app.settings`; a 6px accent dot when an update is ready) on the right, icons centered between. Tooltips name everything.

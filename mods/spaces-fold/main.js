@@ -236,6 +236,14 @@ export function tone(t, status) {
 
 export default class Spaces extends View {
   init(_props, cx) {
+    // Opened as the page picker: only keys to take.
+    if (props()?.pagePicker) {
+      this.at = null; // starts on the page you are on
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      cx.timer.after(50, () => this.handle.focus());
+      return;
+    }
     // Opened as a project's dialog (its name, or its spaces): no list to keep up.
     const pj = props()?.project;
     if (pj) {
@@ -319,6 +327,8 @@ export default class Spaces extends View {
         else if (c.startsWith("drop-")) this.dropOnPage(c.slice(5), cx);
         else if (c.startsWith("edit-")) this.editPage(c.slice(5));
         else if (c.startsWith("name-")) projectDialog({ mode: "name", id: c.slice(5) });
+        // The page picker (bound to a key in keys.json: "cmd-k": "spaces-fold.pick").
+        else if (c === "pick") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
       }
     });
     this.adopt = null; // { page, known, at }: a space made from a page joins it
@@ -539,6 +549,57 @@ export default class Spaces extends View {
         .child(Input.new(this.hexInput).w(96).flex_none().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground))
         .child(div().flex_1())
         .child(div().text_size(11).text_color(t.dim).child(props()?.project?.id ? "Shows as you pick" : "")));
+  }
+
+  // The page picker: a key per page, in blocks of the keyboard's left hand (1234 qwer asdf zxcv),
+  // then the next four columns (5678 tyui ghjk bn): 30 keys. Pages past that have none. A key
+  // goes there at once; arrows and Enter work too; Esc closes.
+  pagePicker(t) {
+    const pages = shared("space.pages");
+    const list = Array.isArray(pages?.list) ? pages.list : [];
+    const status = new Map(spaces().map((s) => [s.id, s.status]));
+    const KEYS = [..."1234qwerasdfzxcv5678tyuighjkbn"];
+    const keys = list.map((_, i) => KEYS[i] ?? null);
+    const close = () => closeOverlay(props().overlay);
+    const go = (i) => { const p = list[i]; if (!p) return; close(); run(`spaces-fold.go-${p.id}`); };
+    const cur = Math.max(0, list.findIndex((p) => p.id === pages?.cur));
+    if (this.at === null || this.at === undefined || this.at >= list.length) this.at = cur;
+    const badge = (text, on) => div().w(20).h(20).flex_none().flex().items_center().justify_center().rounded(5)
+      .bg(on ? t.accent : t.raised).border_1().border_color(t.border).text_size(11).font_semibold()
+      .text_color(on ? t.accent_foreground : t.muted).child(text);
+    return v_flex().id("page-picker").track_focus(this.handle).w_full().min_h(0).p(8).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        const k = (e.key ?? "").toLowerCase();
+        if (k === "escape") { close(); cx.stop_propagation(); return; }
+        if (k === "down") this.at = (this.at + 1) % list.length;
+        else if (k === "up") this.at = (this.at + list.length - 1) % list.length;
+        else if (k === "enter") { go(this.at); return; }
+        else {
+          const i = keys.indexOf(k);
+          if (i >= 0) { go(i); cx.stop_propagation(); return; }
+          return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(h_flex().px(8).pt(4).pb(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child("Go to a project")).child("Esc"))
+      .children(list.map((p, i) => {
+        const sts = (p.spaces ?? []).map((id) => status.get(id));
+        const wait = sts.includes("blocked") ? t.blocked : sts.includes("done") ? t.done : null;
+        return h_flex().id(`pick-${p.id}`).h(36).px(8).gap(10).rounded(8).items_center().cursor_pointer()
+          .when(i === this.at, (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover))
+          .on_click(() => go(i))
+          .child(h_flex().size(22).flex_none().items_center().justify_center().rounded(6)
+            .bg(p.color ? tint(t.chrome, p.color, 0.35) : t.raised)
+            .child(p.loose ? svg("mods/workspace-chrome/files.svg").size(11).text_color(t.muted)
+              : p.file ? image(p.file).size(16).rounded(4)
+              : p.emoji ? div().text_size(11).child(p.emoji)
+              : svg("mods/workspace-chrome/folder.svg").size(11).text_color(t.muted)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).when(p.id === pages?.cur, (el) => el.font_semibold()).child(p.name))
+          .when(Boolean(wait), (el) => el.child(div().size(7).rounded(4).bg(wait)))
+          .when(Boolean(keys[i]), (el) => el.child(badge(keys[i].toUpperCase(), false)));
+      }));
   }
 
   // A row of colors to pick a project's from; `now` is ringed.
@@ -1058,7 +1119,7 @@ export default class Spaces extends View {
   pageIcon(id, t, size) {
     if (id === LOOSE) return svg("mods/workspace-chrome/files.svg").size(size - 6).text_color(t.muted);
     const p = projects().find((k) => k.id === id);
-    const pic = this.icons[id]?.file;
+    const pic = this.icons?.[id]?.file;
     if (pic) return image(pic).size(size).rounded(5);
     if (p?.icon && !isPath(p.icon)) return div().text_size(size - 6).child(p.icon);
     return svg("mods/workspace-chrome/folder.svg").size(size - 6).text_color(t.muted);
@@ -1512,6 +1573,7 @@ export default class Spaces extends View {
     const option = this.pagesOption();
     if (option) this.paging = option !== "off";
     if (props()?.project) return this.projectOverlay(t);
+    if (props()?.pagePicker) return this.pagePicker(t);
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
