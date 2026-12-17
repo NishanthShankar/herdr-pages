@@ -1103,6 +1103,11 @@ export default class Spaces extends View {
     const now = Date.now();
     const { x, y } = e.delta;
     const phase = e.touch_phase;
+    // The same event can arrive twice (the list and its block both listen): count it once.
+    const sig = `${x}:${y}:${phase}`;
+    if (sig === this.swipeSig && now - this.swipeSigAt < 4) return;
+    this.swipeSig = sig;
+    this.swipeSigAt = now;
     if (phase === "started") { Object.assign(s, { live: true, axis: null, dx: 0, v: 0, at: now }); return; }
     if (!s.live) {
       // No fingers down: a wheel, or a swipe's momentum after letting go (ignored).
@@ -1711,6 +1716,8 @@ export default class Spaces extends View {
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => this.newSpace()).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().id(paging ? `space-list-${this.page}` : "space-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+        // A long list scrolls and keeps the wheel, so it hands swipes over itself.
+        .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         // On a divider or below the rows, a dragged project still lands where the line is.
