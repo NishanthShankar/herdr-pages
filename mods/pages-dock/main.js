@@ -10,12 +10,19 @@ import { h_flex } from "gpui-base";
 import { spaces, shared, run, theme, layoutOptions, updates, settings } from "herdr";
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
-function tint(base, color, amount) {
+// Given the text color `fg`, it mixes in less when needed so text on it keeps a contrast of 7:1.
+function tint(base, color, amount, fg) {
   const hex = (c) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(c ?? "") ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null);
   const a = hex(base), b = hex(color);
   if (!a || !b) return base;
   const alpha = base.length === 9 ? base.slice(7) : "";
-  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * amount).toString(16).padStart(2, "0")).join("") + alpha;
+  const mix = (k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  const lum = (rgb) => rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const f = hex(fg);
+  const ok = (rgb) => { if (!f) return true; const [x, y] = [lum(rgb), lum(f)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) >= 7; };
+  let k = amount;
+  while (k > 0 && !ok(mix(k))) k -= 0.01;
+  return "#" + mix(Math.max(0, k)).map((v) => v.toString(16).padStart(2, "0")).join("") + alpha;
 }
 
 
@@ -73,14 +80,14 @@ export default class PagesDock extends View {
           .children(list.map((p, i) => this.page(p, pages, status, t, 0, cut(i)))));
     if (foot) {
       return h_flex().id("pages-dock").size_full().items_center().gap(4).px(8)
-        .bg(hue ? tint(t.chrome, hue, 0.14) : t.chrome).border_t(1).border_color(t.border)
+        .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
         .on_scroll_wheel((e) => this.swipe(e))
         .child(side("dock-machine", "plus", "Add machine", () => run("mod.open", { name: "machine-add" })))
         .child(icons)
         .child(side("dock-settings", "settings", update ? "Settings · an update is ready" : "Settings", () => run("app.settings"), update));
     }
     return h_flex().id("pages-dock").size_full().justify_center().items_center().flex_wrap().gap(4).px(8)
-      .bg(hue ? tint(t.chrome, hue, 0.14) : t.chrome).border_t(1).border_color(t.border)
+      .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
       .on_scroll_wheel((e) => this.swipe(e))
       .child(icons);
   }
