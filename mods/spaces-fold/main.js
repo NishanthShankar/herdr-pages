@@ -323,6 +323,26 @@ export default class Spaces extends View {
     this.pages = []; // page ids in list order
     // Hosting the agents: one for the page shown, one for the page coming in.
     this.hosting = props()?.agents === true;
+    // Herdr keeps a mod's localStorage per props: with { agents: true } this copy starts a new
+    // store. Bring over what the plain list remembered (folds, lost bots), once.
+    if (this.hosting && !localStorage.getItem("store.moved")) {
+      cx.spawn(async (cx) => {
+        try {
+          const old = JSON.parse(await readTextFile(`${appHome()}/data/spaces-fold/store.json`) ?? "{}");
+          for (const [k, v] of Object.entries(old)) if (localStorage.getItem(k) == null) localStorage.setItem(k, v);
+          // Lost-bot records: keep both, this store's newer ones winning.
+          try {
+            const bots = { ...JSON.parse(old.bots ?? "{}"), ...JSON.parse(localStorage.getItem("bots") ?? "{}") };
+            localStorage.setItem("bots", JSON.stringify(bots));
+            this.bots = bots;
+          } catch {}
+          try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch {}
+          try { this.shut = new Set(JSON.parse(localStorage.getItem("worktrees.folded") ?? "[]")); } catch {}
+        } catch {}
+        localStorage.setItem("store.moved", "1");
+        cx.notify();
+      });
+    }
     if (this.hosting) {
       this.agentsHere = cx.new(Agents, { embedded: true });
       this.agentsBeside = cx.new(Agents, { embedded: true, beside: true, page: null });
