@@ -1099,10 +1099,14 @@ export default class Spaces extends View {
     const W = this.width;
     const soft = this.swipe.sliding || !this.swipe.live;
     const off = this.offset();
-    // The agents' height: dragged by the line above them, remembered; half the block at first.
+    // The agents' height, each page its own: dragged by the line above them, remembered; at first
+    // the height last set anywhere, else half the block.
     const H = this.height ?? 600;
-    const saved = Number(localStorage.getItem("agents.height")) || 0;
-    const agentsH = Math.max(90, Math.min(H - 120, this.resizing?.now ?? (saved || H / 2)));
+    let heights = {};
+    try { heights = JSON.parse(localStorage.getItem("agents.heights") ?? "{}") ?? {}; } catch {}
+    const fallback = Number(localStorage.getItem("agents.height")) || H / 2;
+    const heightOf = (id) => Math.max(90, Math.min(H - 120, id === this.page && this.resizing ? this.resizing.now : heights[id] ?? fallback));
+    const agentsH = heightOf(this.page);
     const splitY = H - agentsH;
     const moving = Boolean(beside) || this.swipe.sliding || Math.abs(off) > 0.5;
     const sheet = (id, here, items, agentsView) => {
@@ -1118,11 +1122,12 @@ export default class Spaces extends View {
           .on_mouse_up("left", (_e, cx) => { this.dropProject(cx); this.pressed = null; cx.notify(); })
           .children(items)
         : v_flex().flex_1().min_h(0).px(8).pb(10).overflow_hidden().children(items);
+      const aH = heightOf(id);
       return v_flex().id(`sheet-${id}`).w(W).h_full().flex_none()
-        .child(v_flex().h(splitY).flex_none().min_h(0)
+        .child(v_flex().h(H - aH).flex_none().min_h(0)
           .child(h_flex().h(31).flex_none().pl(16).pr(96).items_center().child(title))
           .child(spacesList))
-        .child(v_flex().h(agentsH).flex_none().min_h(0).child(agentsView));
+        .child(v_flex().h(aH).flex_none().min_h(0).child(agentsView));
     };
     const here = sheet(this.page, true, list, this.agentsHere);
     const next = beside ? sheet(beside.id, false, besideItems, this.agentsBeside) : null;
@@ -1131,7 +1136,9 @@ export default class Spaces extends View {
     const zoom = settings()?.zoom || 1;
     const endResize = (cx) => {
       if (!this.resizing) return;
-      localStorage.setItem("agents.height", String(Math.round(this.resizing.now ?? agentsH)));
+      const h = Math.round(this.resizing.now ?? agentsH);
+      localStorage.setItem("agents.heights", JSON.stringify({ ...heights, [this.page]: h }));
+      localStorage.setItem("agents.height", String(h));
       this.resizing = null;
       cx.notify();
     };
