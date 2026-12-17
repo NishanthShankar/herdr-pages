@@ -1,6 +1,8 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, nextCommand } from "herdr";
+// The blended color while a page slides in, from the spaces list.
+const TINT = { now: null };
 // A copy of Herdr's workspace-chrome (the brand row and the sidebar footer) that takes on the
 // spaces list's page color, as the rest of the sidebar does.
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
@@ -18,7 +20,7 @@ function tint(base, color, amount, fg) {
   while (k > 0 && !ok(mix(k))) k -= 0.01;
   return "#" + mix(Math.max(0, k)).map((v) => v.toString(16).padStart(2, "0")).join("") + alpha;
 }
-const paged = (t) => (shared("space.page")?.color ? tint(t.chrome, shared("space.page").color, 0.14, t.foreground) : t.chrome);
+const paged = (t) => TINT.now || (shared("space.page")?.color ? tint(t.chrome, shared("space.page").color, 0.14, t.foreground) : t.chrome);
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -42,6 +44,16 @@ function toggleSidebar() {
 }
 
 export default class WorkspaceChrome extends View {
+  init(_props, cx) {
+    // "tint:<#rrggbb>" from the spaces list while a page slides in (empty: back to the page's).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c.startsWith("tint:")) { TINT.now = c.slice(5) || null; cx.notify(); }
+      }
+    });
+  }
+
   button(id, label, action) {
     const t = theme();
     return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -58,13 +70,13 @@ export default class WorkspaceChrome extends View {
         .when(!collapsed, el => el.child(label));
       const { app, mode } = updates();
       const dot = div().size(6).rounded_full().bg(t.accent);
-      return v_flex().id(`chrome-foot-${shared("space.page")?.color ?? "plain"}`).size_full().bg(paged(t)).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
+      return v_flex().id(`chrome-foot-${TINT.now ?? shared("space.page")?.color ?? "plain"}`).size_full().bg(paged(t)).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
         .when(collapsed, el => el.px(0).items_center())
         .child(row("settings", "settings", "Settings", false, () => run("app.settings"))
           .when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(collapsed ? dot.absolute().top(5).right(6) : dot)))
         .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })));
     }
-    return h_flex().id(`chrome-top-${shared("space.page")?.color ?? "plain"}`).size_full().bg(paged(t)).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
+    return h_flex().id(`chrome-top-${TINT.now ?? shared("space.page")?.color ?? "plain"}`).size_full().bg(paged(t)).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
       .when(!collapsed, el => el.child(h_flex().flex_1().gap(8).items_center().child(image("frame/welcome/herdr.png").size(20).rounded(5)).child(div().font_semibold().text_color(t.foreground).child("Herdr"))))
       .when(!collapsed, el => el.child(this.button("search", svg("mods/chrome-tint/search.svg").size(15), () => run("mod.open", { name: "picker" }))))

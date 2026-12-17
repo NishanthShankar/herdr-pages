@@ -124,6 +124,15 @@ function hueSat(hex) {
   const h = d === 0 ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [Math.round((h * 60 + 360) % 360), Math.round(s * 100), Math.round(l * 100)];
 }
+// Between two #rrggbb colors: k = 0 is a, 1 is b.
+function mixHex(a, b, k) {
+  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  if (!/^#[0-9a-f]{6}/i.test(a ?? "") || !/^#[0-9a-f]{6}/i.test(b ?? "")) return k < 0.5 ? a : b;
+  const x = hex(a), y = hex(b);
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * k).toString(16).padStart(2, "0")).join("");
+}
+// As Dia does: the color holds for the first 30% of a page's travel, blends to 60%, then is the next's.
+const blendAt = (p) => Math.max(0, Math.min(1, (p - 0.3) / 0.3));
 const colorOf = (p) => p?.color || (p ? PAGE_COLORS[[...p.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PAGE_COLORS.length] : null);
 // A swipe turns the page when let go past this share of the list's width, or quickly (px/ms).
 const SWIPE_SHARE = 0.28;
@@ -1161,22 +1170,51 @@ export default class Spaces extends View {
     return edge ? Math.sign(s.dx) * Math.min(40, Math.abs(s.dx) * 0.25) : s.dx;
   }
 
-  // The old page slides out to the side, the next comes in from the other.
+  // A carousel: the next page is drawn beside this one; both slide until it sits where this one
+  // was, then it becomes the page (a new element, at rest) and the old one goes.
   slide(by, cx) {
     const s = this.swipe;
     const next = this.neighbour(by);
     if (!next || s.sliding) return;
-    s.sliding = true;
-    s.out = -by * this.width;
-    s.dx = 0;
-    cx.notify();
-    cx.timer.after(110, (cx) => {
-      this.goPage(next, cx);
-      s.out = by * this.width * 0.6; // the new list (a new element) starts here, unanimated
+    // The color goes on from where the fingers left it to the next page's, over the slide.
+    const from = s.live || s.dx ? blendAt(Math.abs(s.dx) / this.width) : 0;
+    Object.assign(s, { sliding: true, target: next, dir: by, out: -by * this.width, dx: 0, blend: from, blendAt0: Date.now(), blendFrom: from });
+    const step = (cx) => {
+      if (!s.sliding) return;
+      s.blend = Math.min(1, s.blendFrom + (1 - s.blendFrom) * ((Date.now() - s.blendAt0) / 260));
       cx.notify();
-      cx.timer.after(20, (cx) => { s.out = 0; cx.notify(); cx.timer.after(260, (cx) => { s.sliding = false; cx.notify(); }); });
+      if (s.blend < 1) cx.timer.after(30, step);
+    };
+    cx.timer.after(30, step);
+    cx.notify();
+    cx.timer.after(330, (cx) => {
+      Object.assign(s, { sliding: false, target: null, out: 0 });
+      this.goPage(next, cx);
+      cx.notify();
     });
   }
+
+  // The sidebar's color now: this page's, blending into the page beside as it comes in.
+  sidebarBg(t) {
+    const of = (id) => { const c = id ? this.pageColor(id) : null; return c ? tint(t.chrome, c, 0.14, t.foreground) : t.chrome; };
+    const here = of(this.paging ? this.page : null);
+    const beside = this.paging ? this.besidePage() : null;
+    if (!beside) return here;
+    const s = this.swipe;
+    const k = s.sliding ? s.blend ?? 1 : blendAt(Math.abs(s.dx) / this.width);
+    return mixHex(here, of(beside.id), Math.round(k * 20) / 20);
+  }
+
+  // The page drawn beside this one while it moves: { id, dir } (dir 1: on the right), or null.
+  besidePage() {
+    const s = this.swipe;
+    if (s.sliding && s.target) return { id: s.target, dir: s.dir };
+    if (!s.live || s.axis !== "x" || !s.dx) return null;
+    const dir = s.dx < 0 ? 1 : -1;
+    const id = this.neighbour(dir);
+    return id ? { id, dir } : null;
+  }
+
 
   // The page's spaces' most urgent waiting state: "blocked", "done" (finished, unseen), or null.
   waitingOn(id) {
@@ -1292,9 +1330,9 @@ export default class Spaces extends View {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed) {
+  grouped(t, collapsed, only = null) {
     const paged = this.paging && !collapsed;
-    const page = paged ? this.currentPage() : null;
+    const page = paged ? (only ?? this.currentPage()) : null;
     const rows = this.ordered().filter((r) => !paged || (r.project ?? LOOSE) === page);
     // A line between projects, and between a project and the loose spaces around it.
     const rule = () => div().h(1).flex_none().mx(8).my(7).bg(t.foreground + "38");
@@ -1669,11 +1707,26 @@ export default class Spaces extends View {
     }
     const paging = this.paging && !collapsed;
     if (paging) this.trackPage(sp, cx);
+    // The icon row and the top bar take the blended color while a page comes in.
+    {
+      const tintNow = paging && this.besidePage() ? this.sidebarBg(t) : "";
+      if (tintNow !== this.sentTint) {
+        this.sentTint = tintNow;
+        cx.timer.after(1, () => {
+          if (this.hasMod("pages-dock")) run(`pages-dock.tint:${tintNow}`);
+          if (this.hasMod("chrome-tint")) run(`chrome-tint.tint:${tintNow}`);
+        });
+      }
+    }
     // The agents list slides with this one, as one pane: tell it where this list sits.
     if (this.hasMod("agents-active")) {
-      const slide = `${Math.round(paging ? this.offset() : 0)}:${this.swipe.sliding || !this.swipe.live ? 1 : 0}`;
+      const nb = paging ? this.besidePage() : null;
+      const slide = `${Math.round(paging ? this.offset() : 0)}:${this.swipe.sliding || !this.swipe.live ? 1 : 0}:${nb?.id ?? ""}:${nb?.dir ?? 0}:${Math.round(this.width)}:${this.page ?? ""}:${nb ? this.sidebarBg(theme()) : ""}`;
       if (slide !== this.sentSlide) { this.sentSlide = slide; cx.timer.after(1, () => run(`agents-active.slide:${slide}`)); }
     }
+    // The page beside this one, drawn first so this page's own list sets what scrolls into view.
+    const beside = paging ? this.besidePage() : null;
+    const besideItems = beside ? this.grouped(t, collapsed, beside.id) : null;
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
@@ -1685,7 +1738,8 @@ export default class Spaces extends View {
     // On a page, the list takes on a little of its project's color, as Arc's spaces do.
     const hue = paging ? this.pageColor(this.page) : null;
     // Keyed by the color: a new color is a new root, so the tint changes with the page at once.
-    return v_flex().id(`spaces-root-${hue ?? "plain"}`).size_full().min_h(0).bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).text_size(13)
+    const bg = paging ? this.sidebarBg(t) : t.chrome;
+    return v_flex().id(`spaces-root-${bg}`).relative().overflow_hidden().size_full().min_h(0).bg(bg).text_size(13)
       .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
       // Anywhere on the block, header and page icons too.
       .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
@@ -1696,9 +1750,7 @@ export default class Spaces extends View {
         // Click it to edit the project: its spaces, name, icon.
         // The page's name slides with its list (a new element per page, so the next one comes in).
         .when(paging, el => el.child(h_flex().id(`page-title-${this.page}`).relative().left(this.offset())
-          .opacity(1 - Math.min(0.6, Math.abs(this.offset()) / this.width))
           .spring("left", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 })
-          .spring("opacity", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 })
           .gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(hue ? tint(t.foreground, hue, 0.45, tint(t.chrome, hue, 0.14, t.foreground)) : t.foreground)
           .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon")
             .on_click(() => this.editPage(this.page)))
@@ -1740,14 +1792,22 @@ export default class Spaces extends View {
         .on_mouse_up("left", (_e, cx) => { this.dropProject(cx); this.pressed = null; cx.notify(); })
         // The list leans with the fingers while a swipe builds up.
         // Natively sprung: quick behind the fingers, softer when it slides or settles.
-        .when(paging, el => {
-          const off = this.offset();
-          const soft = this.swipe.sliding || !this.swipe.live;
-          return el.relative().left(off).opacity(1 - Math.min(0.6, Math.abs(off) / this.width))
-            .spring("left", { response: soft ? 230 : 55, damping: 1 })
-            .spring("opacity", { response: soft ? 230 : 55, damping: 1 });
-        })
+        .when(paging, el => el.relative().left(this.offset())
+          .spring("left", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 }))
         .children(list))
-      .when(paging && this.pages.length > 1 && (option ? option === "in_list" : !this.dockBlock()), el => el.child(this.dock(t)));
+      .when(paging && this.pages.length > 1 && (option ? option === "in_list" : !this.dockBlock()), el => el.child(this.dock(t)))
+      // The page beside, in its own color, its name and its list, sliding in step with this one.
+      .when(Boolean(beside), el => {
+        const bh = this.pageColor(beside.id);
+        const soft = this.swipe.sliding || !this.swipe.live;
+        return el.child(v_flex().id(`beside-${beside.id}`).absolute().top(0).bottom(0).w(this.width)
+          .left(this.offset() + beside.dir * this.width).spring("left", { response: soft ? 230 : 55, damping: 1 })
+          .child(h_flex().h(31).flex_none().pl(16).items_center()
+            .child(h_flex().gap(7).min_w(0).items_center().text_size(12.5).font_semibold()
+              .text_color(bh ? tint(t.foreground, bh, 0.45, tint(t.chrome, bh, 0.14, t.foreground)) : t.foreground)
+              .child(this.pageIcon(beside.id, t, 16)).child(div().truncate().child(this.pageName(beside.id)))))
+          .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_hidden()
+            .children(besideItems.map((r) => (r?.rule ? div().h(1).flex_none().mx(8).my(7).bg(t.foreground + "38") : r)))));
+      });
   }
 }

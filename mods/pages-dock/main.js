@@ -7,7 +7,9 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, shared, run, theme, layoutOptions, updates, settings } from "herdr";
+import { spaces, shared, run, theme, layoutOptions, updates, settings, nextCommand } from "herdr";
+// The blended color while a page slides in, from the spaces list.
+const TINT = { now: null };
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
 // Given the text color `fg`, it mixes in less when needed so text on it keeps a contrast of 7:1.
@@ -27,6 +29,16 @@ function tint(base, color, amount, fg) {
 
 
 export default class PagesDock extends View {
+  init(_props, cx) {
+    // "tint:<#rrggbb>" from the spaces list while a page slides in (empty: back to the page's).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c.startsWith("tint:")) { TINT.now = c.slice(5) || null; cx.notify(); }
+      }
+    });
+  }
+
   // A sideways swipe here moves the spaces list's page, as if it were over the list:
   // every step goes there as it happens, so the list follows the fingers.
   swipe(e) {
@@ -79,15 +91,15 @@ export default class PagesDock extends View {
         .child(h_flex().id("dock-strip").absolute().top(0).h(30).items_center().gap(2).left(off).spring("left", { response: 280, damping: 1 })
           .children(list.map((p, i) => this.page(p, pages, status, t, 0, cut(i)))));
     if (foot) {
-      return h_flex().id(`pages-dock-${hue ?? "plain"}`).size_full().items_center().gap(4).px(8)
-        .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
+      return h_flex().id(`pages-dock-${TINT.now ?? hue ?? "plain"}`).size_full().items_center().gap(4).px(8)
+        .bg(TINT.now || (hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome)).border_t(1).border_color(t.border)
         .on_scroll_wheel((e) => this.swipe(e))
         .child(side("dock-machine", "plus", "Add machine", () => run("mod.open", { name: "machine-add" })))
         .child(icons)
         .child(side("dock-settings", "settings", update ? "Settings · an update is ready" : "Settings", () => run("app.settings"), update));
     }
-    return h_flex().id(`pages-dock-${hue ?? "plain"}`).size_full().justify_center().items_center().flex_wrap().gap(4).px(8)
-      .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
+    return h_flex().id(`pages-dock-${TINT.now ?? hue ?? "plain"}`).size_full().justify_center().items_center().flex_wrap().gap(4).px(8)
+      .bg(TINT.now || (hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome)).border_t(1).border_color(t.border)
       .on_scroll_wheel((e) => this.swipe(e))
       .child(icons);
   }
