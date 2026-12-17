@@ -17,6 +17,8 @@ Arc-style spaces for [Herdr](https://herdr.dev)'s sidebar. Group your spaces int
 
 It also keeps what Spaces Fold had: fold a repo's worktrees under its main checkout, drag projects to reorder them, revive bots lost to a crash or a dead battery, and keep busy bots visible through folds.
 
+![The Cmd+K switcher](preview-switcher.png)
+
 ## Install
 
 Ask your agent to add `github.com/NishanthShankar/herdr-pages` to Herdr, or by hand:
