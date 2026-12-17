@@ -1542,7 +1542,8 @@ export default class Spaces extends View {
     }
     // On a page, the list takes on a little of its project's color, as Arc's spaces do.
     const hue = paging ? this.pageColor(this.page) : null;
-    return v_flex().size_full().min_h(0).bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).text_size(13)
+    // Keyed by the color: a new color is a new root, so the tint changes with the page at once.
+    return v_flex().id(`spaces-root-${hue ?? "plain"}`).size_full().min_h(0).bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).text_size(13)
       .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
       // Anywhere on the block, header and page icons too.
       .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))

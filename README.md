@@ -1,67 +1,54 @@
-# Spaces Fold for Herdr
+# Herdr Pages
 
-Fold a repo's worktrees away in [Herdr](https://herdr.dev)'s Spaces sidebar. Click the chevron on a repo's row to fold its worktrees into a count, or the chevron in the Spaces header to fold them all. The worktree you are in always stays visible, and folds are remembered across restarts.
+Arc-style spaces for [Herdr](https://herdr.dev)'s sidebar. Group your spaces into projects, then give each project its own page: swipe sideways with two fingers to move between them, and the spaces, the bots and the sidebar's color all change with you.
 
-![Spaces Fold](preview.png)
+![Herdr Pages](preview.png)
 
-It also adds:
+## What it does
 
-- **Projects.** Named groups of spaces, even from different repos. Create one with the folder button in the Spaces header, then tick its spaces or drag them onto it. Each connected machine's row has its own folder button, for a project that starts there. Drag a project by its name to reorder it. A project folds like a repo does, and shows the favicon found in its spaces' repos (or an emoji or image you set).
-- **Pages.** One project per page, like Arc's spaces. Swipe sideways with two fingers to move between projects: the list follows your fingers and slides to the next page when you let go. Each page lists only its project's spaces, and only the machines they are on. A row of page icons switches pages with a click, edits a project with a right-click, and takes a space dragged onto it. A page with a bot waiting on you blinks. Spaces in no project share the last page. Going to a space from anywhere else turns to its page, and new spaces join the page you are on. Projects with the same name merge into one. Each project has a color, picked for it or chosen in its Rename window: presets, a hue bar, an intensity bar or a hex value. The sidebar shows the color as you pick it, and only Save keeps it. On a project's page the sidebar takes on a little of its color, never so much that text gets hard to read. When there are more projects than the row has room for, the icons shrink, then turn into colored dots that slide to keep the current project in view.
-- **Revive.** When bots are lost to a crash, a reboot or a dead battery, their repo and project rows show a red count. One click resumes each bot in its own terminal, a right-click dismisses the count.
-- **Busy bots stay visible.** A space or worktree whose bot is working, waiting on you, or changed state in the last 10 minutes shows through a folded repo or project.
+- **One project per page.** Each page lists only that project's spaces, under only the machines they are on. A project can hold spaces from several machines.
+- **Swipe between projects.** Two fingers sideways anywhere in the sidebar. The list follows your fingers and slides to the next page when you let go, or springs back.
+- **Page icons.** A row of project icons, by default at the foot of the sidebar between Add machine and Settings, as in Dia. Click one to go there, right-click to edit it, drag a space onto one to move it there. With many projects the icons shrink, then become colored dots that slide to keep your project in view.
+- **Bots waiting on you blink.** A page with a bot that needs you or has finished blinks in the icon row, red or blue, so nothing waits unseen on another page.
+- **The agents list follows the page.** Only that project's bots, pinned ones included: who is waiting on you first, then the rest by when they last answered. Bots quiet for 48 hours go under Past agents. Right-click one to take it out of Recent until it does something.
+- **A color per project.** Picked for it, or chosen in its Rename window with presets, a hue bar, an intensity bar or a hex value. The sidebar shows it live as you pick, and only Save keeps it. Text always stays readable: the tint backs off when contrast would drop below 7:1.
+- **It keeps up with you.** Going to a space from anywhere turns to its page, each page remembers the space you last used, new spaces join the page you are on, and projects with the same name merge.
+
+It also keeps what Spaces Fold had: fold a repo's worktrees under its main checkout, drag projects to reorder them, revive bots lost to a crash or a dead battery, and keep busy bots visible through folds.
 
 ## Install
 
-Ask your agent to add `github.com/NishanthShankar/herdr-spaces-fold` to Herdr, or by hand:
+Ask your agent to add `github.com/NishanthShankar/herdr-pages` to Herdr, or by hand:
 
 ```sh
-git clone https://github.com/NishanthShankar/herdr-spaces-fold
-cp -R herdr-spaces-fold/mods/spaces-fold ~/.config/herdr-app/mods/
+git clone https://github.com/NishanthShankar/herdr-pages
+cp -R herdr-pages/mods/* ~/.config/herdr-app/mods/
+cp herdr-pages/layouts/pages.json ~/.config/herdr-app/layouts/
+herdr-app do layout.switch '{"name":"pages"}'
 ```
 
-Then use it in a layout you own. Herdr's shipped layouts are read-only, so clone `main` first:
+Rename any mod or the layout first if you already have one by that name. Create a project with the folder button in the Spaces header, tick its spaces, and swipe.
 
-```sh
-herdr-app do layout.clone '{"name":"main","as":"my-main"}'
-```
+**Settings > Look > Pages** chooses where the icons go: at the bottom with Settings (default), above the agents, under the spaces, or off.
 
-In `~/.config/herdr-app/layouts/my-main.json`, change the `spaces` block's `"mod": "spaces"` to `"mod": "spaces-fold"`.
+## What's in it
 
-## Pages setup
+| Mod | What it is |
+| --- | --- |
+| `spaces-fold` | The Spaces list: projects, pages, swipes, colors, worktree folding, revive. |
+| `pages-dock` | The row of page icons, with Add machine and Settings beside it at the bottom. |
+| `agents-active` | The Agents list, following the page. |
+| `chrome-tint` | Herdr's top bar and sidebar footer, taking the page's color. |
 
-Pages work on their own: the icons then sit under the spaces, and the header's stack button turns pages on and off. For the Arc look, add the `pages-dock` mod too (`cp -R herdr-spaces-fold/mods/pages-dock ~/.config/herdr-app/mods/`) and give your layout a block for it, with a choice in Settings > Look:
+`layouts/pages.json` is Herdr's main layout with these in place and the Pages option. To use them in a layout of your own, put `spaces-fold`, `agents-active` and `chrome-tint` where `spaces`, `agents` and `workspace-chrome` are, and copy the `pages-dock` blocks and the `options` block from `pages.json`. `spaces-fold` works alone too: its icons then sit under the spaces.
 
-```json
-{ "id": "pages-dock-top", "type": "block", "content": { "mod": "pages-dock" }, "size": { "px": 46 }, "hidden": true }
-```
-
-```json
-"options": {
-  "pages": {
-    "kind": "choice", "label": "Pages", "default": "above_agents",
-    "choices": [
-      { "value": "off", "label": "Off" },
-      { "value": "above_agents", "label": "Icons above agents" },
-      { "value": "bottom", "label": "Icons at the bottom, with Settings" },
-      { "value": "in_list", "label": "Icons under the spaces" }
-    ],
-    "set": {
-      "above_agents": { "pages-dock-top": { "hidden": false } },
-      "bottom": { "pages-dock": { "hidden": false }, "sidebar-footer": { "hidden": true } }
-    }
-  }
-}
-```
-
-With "bottom", a second `pages-dock` block (id `pages-dock`) at the foot of the sidebar replaces the footer, as in Dia: Add machine on its left, Settings on its right. Put the block where you want the icons (above the agents block, or at the foot of the sidebar). An agents list can show only the page's bots by reading the shared value `space.page` (`{ id, name, spaces }`), and can pass its own swipes to the list with `run("spaces-fold.swipe:<dx>:<dy>:<phase>")`. `spaces-fold.page-next` and `spaces-fold.page-prev` can be bound to keys.
+For other mods: the shared value `space.page` is the page shown (`{ id, name, color, spaces }`), `run("spaces-fold.swipe:<dx>:<dy>:<phase>")` passes a swipe to the list, and `spaces-fold.page-next` / `spaces-fold.page-prev` can be bound to keys.
 
 ## Notes
 
-- It is a copy of Herdr's shipped `spaces` mod (0.1.18) with folding added, so it won't get Herdr's later changes to that mod. See `RECIPE.md` for exactly what changed.
-- Like the shipped mod, it runs `git` in your spaces' folders and `hc machine ls`. It also runs `hc send` when you click Revive, reads `~/.claude/sessions/<pid>.json` to know which Claude Code conversation a bot is in, and copies a project's icon into `~/.config/herdr-app/data/spaces-fold/icons`. Nothing goes over the network.
-- Revive resumes Claude Code bots with `claude --resume <id>` (or `claude -c` when the id is not known yet). Other agents get the command they were started with.
+- These are copies of Herdr's shipped `spaces`, `agents` and `workspace-chrome` mods with changes, so they won't get Herdr's later changes to those. See `RECIPE.md` for what they do.
+- They run `git` in your spaces' folders and `hc machine ls`, `hc send` when you click Revive, read `~/.claude/sessions/<pid>.json` to know which Claude Code conversation a bot is in, and copy a project's icon into `~/.config/herdr-app/data/spaces-fold/icons`. Nothing goes over the network.
 
 ## License
 
-Apache 2.0, the same as Herdr, whose `spaces` mod this is based on. See `LICENSE` and `NOTICE`.
+Apache 2.0, the same as Herdr, whose mods these are based on. See `LICENSE` and `NOTICE`.

@@ -1,3 +1,4 @@
-Spaces Fold
-Based on the "spaces" mod shipped with Herdr 0.1.18 (https://github.com/herdrdev/herdr-app),
-licensed under the Apache License 2.0. Modified to fold worktree spaces under their main checkout.
+Herdr Pages
+Based on the "spaces", "agents" and "workspace-chrome" mods and the "main" layout shipped with
+Herdr (https://github.com/herdrdev/herdr-app), licensed under the Apache License 2.0.
+Modified to add projects, pages, swipes, project colors, worktree folding and revive.

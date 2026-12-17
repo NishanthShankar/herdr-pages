@@ -1,8 +1,38 @@
-# Spaces Fold
+# Herdr Pages
 
-Herdr's Spaces list, with one addition: a repo's worktrees can be folded away under its main checkout. A repo with many worktrees takes one row instead of ten. Click the chevron on a repo's row to fold or unfold its worktrees, or the chevron in the Spaces header to fold or unfold all of them.
+Arc-style spaces for Herdr's sidebar. Spaces are grouped into projects, and the sidebar shows one project per page: its spaces (under the machines they are on), its bots, and a tint of its color. Two fingers sideways move between pages; a row of page icons, by default at the foot of the sidebar between Add machine and Settings, shows where you are and which pages have a bot waiting on you. Underneath, the Spaces list also folds a repo's worktrees under its main checkout, revives bots lost to a crash, and lets projects be dragged into order.
 
-![Spaces Fold](preview.png)
+![Herdr Pages](preview.png)
+
+## Pages
+
+- **A page** is a project, or "Other spaces" for spaces in none (last). Pages run in list order: projects as their spaces come, then empty ones, then Other spaces.
+- **What it shows.** The Spaces list shows only the page's rows, without project rows or dividers; machine headers only for machines the page's spaces are on (an empty page: the machine it was made on). The 31px header shows the page's icon and name in its color (click: the project's Rename window). The Agents list shows only bots whose space is on the page, pinned ones too.
+- **Swipe.** On any of the four sidebar blocks, a two-finger trackpad swipe whose first movement is sideways moves the list 1:1 with the fingers (`left`, natively sprung with response 55 ms while fingers are down, 230 ms otherwise; opacity falls with distance). Let go past 28% of the list's width, or faster than 0.5 px/ms, and the list slides out (110 ms), the next page's list (a new element id) appears 60% of a width to the other side and springs to 0. Past the first or last page the list moves a quarter as far, at most 40px, and springs back. Momentum after letting go is ignored. A sideways mouse wheel (no touch phases) turns a page after 90px. Fingers left: the next page.
+- **Following you.** When the active space changes to one on another page (an agent click, a key, another mod), the page turns to it without a slide. Each page remembers its last space (`localStorage` `pages.last`); going to a page selects it, else its first top-level space. A space made from the header's `+`, a machine's `+` or an empty page's "New space" joins the page's project (the first new space within 15 s).
+- **Shared value** `space.page`: `{ id, name, color, spaces }` (space ids on the page), and `space.pages`: `{ cur, list: [{ id, name, color, loose, file, emoji, spaces }] }`. Written from `cx.timer.after(1, ...)`, only when they change.
+- **Commands** (to `nextCommand()`): `page-next`, `page-prev`, `go-<id>`, `drop-<id>` (a space being dragged moves to that page's project, else go there), `edit-<id>` (the spaces checklist), `name-<id>` (the Rename window), `swipe:<dx>:<dy>:<phase>` (another block's swipe event).
+- **Settings.** The layout's `pages` option (choice): `off`, `above_agents`, `bottom`, `in_list`. Its `set` shows the `pages-dock-top` block (above agents) or the `pages-dock` block (foot) and hides `sidebar-footer` for `bottom`. Without the option, a header button toggles pages and the icons draw under the spaces.
+
+## Page icons (`pages-dock`)
+
+- 46px block. At the bottom: a 28px `+` (Add machine: `mod.open machine-add`) on the left, a 28px gear (Settings: `app.settings`; a 6px accent dot when an update is ready) on the right, icons centered between. Tooltips name everything.
+- An icon: 28px, 7px corners: the project's image (18px), emoji, or a folder glyph; Other spaces a files glyph. The current page: a fill of its color at 28% over the chrome and a 1px border in its color. Others: a 2px bar of their color under the icon, hover background.
+- Waiting: a page (not the current one) with a space `blocked` or `done` pulses its icon's opacity 0.25 to 1 every 1000 ms and wears an 8px dot (red for blocked, blue for done) at its top right, pulsing too.
+- Crowded: when 32px per icon doesn't fit, 22px icons; when 24px doesn't, colored 7px dots in 16px cells, 2px apart, the current page still an icon. The dots are one strip, sprung (`left`, 280 ms) so the current page sits near the middle; dots cut by an edge shrink to 4px.
+- Click: `spaces-fold.drop-<id>`. Right-click: `spaces-fold.edit-<id>`. Swipe: passed on as `spaces-fold.swipe:...`.
+
+## Project colors
+
+- `color` on the project (`#rrggbb`), else one of 8 fixed colors chosen by a hash of its id.
+- Tint: the sidebar blocks' background is the theme `chrome` mixed 14% toward the color, reduced 1% at a time until the theme `foreground` on it has a 7:1 contrast. The page title's text is the foreground mixed 45% toward the color under the same rule against that background.
+- A tinted root's element id includes the color, so a color change is a new element and repaints at once.
+- The Rename window (`openOverlay` kind `window`, `frame: "none"`, beside the sidebar, no dimming, a 12px clear margin with a small soft shadow and a 1px black border): Name, Icon, and Color: a 36px preview, 9 presets (the 8 colors and charcoal `#3a3d42`), a hue bar (0 to 359) and an intensity bar (saturation 15 to 100) at lightness 58, both `Slider`s over strips of colored stops, and a Hex field. Every change shows at once through the shared value `space.colorPreview` (`{ id, color }`, at most every 40 ms), which the color lookup prefers. Only the Save button saves; Cancel, Esc and closing clear the preview, and a preview left over at start is cleared.
+
+## Agents (`agents-active`) and chrome (`chrome-tint`)
+
+- `agents-active`: the shipped `agents` mod, sorted by Recent by default: Pinned, then "Waiting on you" (blocked or done, blue header), then Recent by when each last answered (now while working). Bots quiet 48 hours (not waiting) go to a folded "Past agents". Right-click: unpin a pinned bot, else take it out of Recent until its state changes (a hover `x` too; `+` or right-click in Past brings it back). It filters to `space.page`'s spaces and is tinted with its color.
+- `chrome-tint`: the shipped `workspace-chrome` (top bar and sidebar footer) with its background tinted the same way.
 
 ## What you see
 
@@ -49,6 +79,7 @@ Added:
 
 ## Built from
 
+- `layouts/pages.json`: the main layout's sidebar column with blocks `brand` (`chrome-tint`), `sidebar-lists` (`spaces` = `spaces-fold`, `pages-dock-top` = `pages-dock` hidden, `agents` = `agents-active`), `pages-dock` (`pages-dock`, hidden) and `sidebar-footer` (`chrome-tint` with `footer: true`), plus the `pages` option.
 - A clone of the shipped `spaces` mod (`herdr-app do mod.clone '{"name":"spaces","as":"spaces-fold"}'`), `mods/spaces-fold/main.js` and `mod.json`.
 - In `ordered()`: each main checkout row gets `kids` (the count of its worktree rows). The full list is still used for `space.move` ordering; only the returned list drops worktree rows of folded repos (`r.tree && this.shut.has(r.g.repo) && !r.w.active`). `this.repos` keeps the repos that have worktrees listed.
 - `fold(repos, shut, cx)`: adds or removes repos from `this.shut`, prunes stale ones, writes `localStorage`, `cx.notify()`.
@@ -72,4 +103,8 @@ Added:
 - A project can be made, filled, folded, renamed and deleted, and shows an icon.
 - After a reboot, rows with lost bots show a count, and a click brings the bots back.
 - A folded project still shows a space whose bot is working.
-- `herdr-app check mods/spaces-fold` passes and `herdr-app status` shows no errors.
+- With two or more projects, a sideways swipe moves the list with the fingers and turns the page on letting go; a short one springs back.
+- Each page shows only its spaces, its machines and its bots; the sidebar takes its color; the icon row marks the page.
+- A bot needing you on another page makes that page's icon blink.
+- Dragging the color bars recolors the sidebar live; Cancel restores it; Save keeps it.
+- `herdr-app check` passes for all four mods and `herdr-app status` shows no errors.

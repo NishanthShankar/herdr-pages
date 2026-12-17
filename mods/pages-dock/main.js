@@ -79,14 +79,14 @@ export default class PagesDock extends View {
         .child(h_flex().id("dock-strip").absolute().top(0).h(30).items_center().gap(2).left(off).spring("left", { response: 280, damping: 1 })
           .children(list.map((p, i) => this.page(p, pages, status, t, 0, cut(i)))));
     if (foot) {
-      return h_flex().id("pages-dock").size_full().items_center().gap(4).px(8)
+      return h_flex().id(`pages-dock-${hue ?? "plain"}`).size_full().items_center().gap(4).px(8)
         .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
         .on_scroll_wheel((e) => this.swipe(e))
         .child(side("dock-machine", "plus", "Add machine", () => run("mod.open", { name: "machine-add" })))
         .child(icons)
         .child(side("dock-settings", "settings", update ? "Settings · an update is ready" : "Settings", () => run("app.settings"), update));
     }
-    return h_flex().id("pages-dock").size_full().justify_center().items_center().flex_wrap().gap(4).px(8)
+    return h_flex().id(`pages-dock-${hue ?? "plain"}`).size_full().justify_center().items_center().flex_wrap().gap(4).px(8)
       .bg(hue ? tint(t.chrome, hue, 0.14, t.foreground) : t.chrome).border_t(1).border_color(t.border)
       .on_scroll_wheel((e) => this.swipe(e))
       .child(icons);
