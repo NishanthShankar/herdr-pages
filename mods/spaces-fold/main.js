@@ -1099,6 +1099,12 @@ export default class Spaces extends View {
     const W = this.width;
     const soft = this.swipe.sliding || !this.swipe.live;
     const off = this.offset();
+    // The agents' height: dragged by the line above them, remembered; half the block at first.
+    const H = this.height ?? 600;
+    const saved = Number(localStorage.getItem("agents.height")) || 0;
+    const agentsH = Math.max(90, Math.min(H - 120, this.resizing?.now ?? (saved || H / 2)));
+    const splitY = H - agentsH;
+    const moving = Boolean(beside) || this.swipe.sliding || Math.abs(off) > 0.5;
     const sheet = (id, here, items, agentsView) => {
       const c = this.pageColor(id);
       const title = h_flex().id(`sheet-title-${id}`).gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold()
@@ -1113,22 +1119,50 @@ export default class Spaces extends View {
           .children(items)
         : v_flex().flex_1().min_h(0).px(8).pb(10).overflow_hidden().children(items);
       return v_flex().id(`sheet-${id}`).w(W).h_full().flex_none()
-        .child(h_flex().h(31).flex_none().pl(16).pr(96).items_center().child(title))
-        .child(spacesList)
-        .child(v_flex().flex_1().min_h(0).child(agentsView));
+        .child(v_flex().h(splitY).flex_none().min_h(0)
+          .child(h_flex().h(31).flex_none().pl(16).pr(96).items_center().child(title))
+          .child(spacesList))
+        .child(v_flex().h(agentsH).flex_none().min_h(0).child(agentsView));
     };
     const here = sheet(this.page, true, list, this.agentsHere);
     const next = beside ? sheet(beside.id, false, besideItems, this.agentsBeside) : null;
     const pair = !next ? [here] : beside.dir > 0 ? [here, next] : [next, here];
     const left = beside && beside.dir < 0 ? off - W : off;
+    const zoom = settings()?.zoom || 1;
+    const endResize = (cx) => {
+      if (!this.resizing) return;
+      localStorage.setItem("agents.height", String(Math.round(this.resizing.now ?? agentsH)));
+      this.resizing = null;
+      cx.notify();
+    };
     return v_flex().id(`spaces-root-${bg}`).relative().overflow_hidden().size_full().min_h(0).bg(bg).text_size(13)
-      .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
+      .on_size_change((size, cx) => {
+        this.width = Math.max(120, size.width / zoom);
+        const h = size.height / zoom;
+        if (Math.abs(h - (this.height ?? 0)) > 1) { this.height = h; cx.notify(); }
+      })
       .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
+      // Dragging the line: the agents grow as it goes up.
+      .on_mouse_move((e, cx) => {
+        if (!this.resizing) return;
+        if (e.pressed_button !== "left") { endResize(cx); return; }
+        this.resizing.now = this.resizing.h - (e.position.y - this.resizing.y) / zoom;
+        cx.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => endResize(cx))
       .child(div().relative().flex_1().min_h(0).w_full()
         .child(h_flex().id(`strip-${this.page}-${beside?.id ?? "-"}-${beside?.dir ?? 0}`).absolute().top(0).bottom(0)
           .left(left).w(W * pair.length).spring("left", { response: soft ? 230 : 55, damping: 1 })
           .children(pair)))
       .when(this.pages.length > 1 && option === "in_list", (el) => el.child(this.dock(t)))
+      // The line between spaces and agents: one, still, over the pages. It goes as soon as a page
+      // moves (so it never shows in two places) and eases back in once the page has settled.
+      .child(div().id("split-line").absolute().top(splitY).left(8).right(8).h(1).bg(t.border)
+        .opacity(moving ? 0 : 1).transition("opacity", moving ? { duration: 60 } : { duration: 320, delay: 140, easing: "ease-in" }))
+      // Its handle: a strip to drag, there even while the line is hidden.
+      .child(div().id("split-handle").absolute().top(splitY - 4).left(0).right(0).h(9).cursor_row_resize()
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.resizing = { y: e.position.y, h: agentsH, now: agentsH }; })
+        .when(Boolean(this.resizing), (el) => el.child(div().absolute().top(4).left(8).right(8).h(1).bg(t.accent))))
       // The header's buttons stay put over the moving pages.
       .child(h_flex().absolute().top(0).right(0).h(31).pr(10).gap(0).items_center().text_color(t.dim)
         .when(this.repos.length > 0, (el) => {

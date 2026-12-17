@@ -641,7 +641,7 @@ export default class Agents extends View {
       .text_size(13)
       // The line above it is the page's own, sliding with it, so spaces and agents read as one page.
       .when(!collapsed && !this.embed, (el) => el.child(div().id(`ag-line-${pageId}`).absolute().top(0).h(1).w(W - 16).left(8 + off).spring("left", springy).bg(t.border)))
-      .when(!collapsed && Boolean(this.embed), (el) => el.child(div().h(1).mx(8).flex_none().bg(t.border)))
+      // Hosted, the page draws the line (and the handle to resize this).
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
