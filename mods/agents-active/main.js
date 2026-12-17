@@ -375,11 +375,18 @@ export default class Agents extends View {
       cx.timer.after(1, () => setShared("agents.shown", JSON.parse(shownKey)));
     }
 
+    // Bot rows slide with the spaces list's page swipe; section titles stay put. Each row's
+    // wrapper is keyed by page, so the next page's rows come in from the side.
+    const pageId = shared("space.page")?.id ?? "all";
+    const off = this.slide?.off ?? 0;
+    const springy = { response: this.slide?.soft === false ? 55 : 230, damping: 1 };
+    const slid = (key, el) => div().id(`slide-${pageId}-${key}`).relative().flex_none()
+      .left(off).opacity(1 - Math.min(0.6, Math.abs(off) / 260)).spring("left", springy).spring("opacity", springy).child(el);
     const withKids = (a, i) => {
       const subs = collapsed ? [] : this.tree(all, a.address);
-      const r = row(a, i, subs, !this.visible.has(a.address));
+      const r = slid(a.address, row(a, i, subs, !this.visible.has(a.address)));
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      return [r, ...subs.map((s) => slid(s.t.address, this.subRow(t, s, shown, byPriority)))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
@@ -617,11 +624,7 @@ export default class Agents extends View {
         el.child(div().px(12).text_size(12).text_color(t.dim).child(agents().length ? "No agents from the last 48 hours." : "No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
       // The list scrolls, and a scrolling element keeps the wheel: it passes swipes on itself.
-      // A new element per page (so the next page's list comes in from the side), sliding with the spaces list.
-      .child(v_flex().id(`ag-list-${shared("space.page")?.id ?? "all"}`).flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
-        .relative().left(this.slide?.off ?? 0).opacity(1 - Math.min(0.6, Math.abs(this.slide?.off ?? 0) / 260))
-        .spring("left", { response: this.slide?.soft === false ? 55 : 230, damping: 1 })
-        .spring("opacity", { response: this.slide?.soft === false ? 55 : 230, damping: 1 })
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
         .on_scroll_wheel((e, cx) => this.swipe(e)).children(rows))
       .when(collapsed, (el) =>
         el.child(
