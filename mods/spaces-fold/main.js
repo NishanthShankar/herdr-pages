@@ -237,7 +237,7 @@ export function tone(t, status) {
 export default class Spaces extends View {
   init(_props, cx) {
     // Opened as the page picker: only keys to take.
-    if (props()?.pagePicker) {
+    if (props()?.pagePicker || props()?.spacePicker) {
       this.at = null; // starts on the page you are on
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -329,6 +329,8 @@ export default class Spaces extends View {
         else if (c.startsWith("name-")) projectDialog({ mode: "name", id: c.slice(5) });
         // The page picker (bound to a key in keys.json: "cmd-k": "spaces-fold.pick").
         else if (c === "pick") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
+        // The spaces of the page shown ("cmd-j": "spaces-fold.pick-space").
+        else if (c === "pick-space") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { spacePicker: this.currentPage() } });
       }
     });
     this.adopt = null; // { page, known, at }: a space made from a page joins it
@@ -574,6 +576,13 @@ export default class Spaces extends View {
         if (k === "down") this.at = (this.at + 1) % list.length;
         else if (k === "up") this.at = (this.at + list.length - 1) % list.length;
         else if (k === "enter") { go(this.at); return; }
+        // Tab or right: that project's spaces, in a picker of their own.
+        else if (k === "tab" || k === "right") {
+          const p = list[this.at];
+          if (p) { close(); openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { spacePicker: p.id } }); }
+          cx.stop_propagation();
+          return;
+        }
         else {
           const i = keys.indexOf(k);
           if (i >= 0) { go(i); cx.stop_propagation(); return; }
@@ -582,7 +591,7 @@ export default class Spaces extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().px(8).pt(4).pb(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child("Go to a project")).child("Esc"))
+      .child(h_flex().px(8).pt(4).pb(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child("Go to a project")).child("Tab: its spaces · Esc"))
       .children(list.map((p, i) => {
         const sts = (p.spaces ?? []).map((id) => status.get(id));
         const wait = sts.includes("blocked") ? t.blocked : sts.includes("done") ? t.done : null;
@@ -599,6 +608,60 @@ export default class Spaces extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(13).when(p.id === pages?.cur, (el) => el.font_semibold()).child(p.name))
           .when(Boolean(wait), (el) => el.child(div().size(7).rounded(4).bg(wait)))
           .when(Boolean(keys[i]), (el) => el.child(badge(keys[i].toUpperCase(), false)));
+      }));
+  }
+
+  // A project's spaces, with the same keys: a key goes to that space. Left or Shift+Tab: back
+  // to the projects.
+  spacePicker(t) {
+    const pages = shared("space.pages");
+    const page = (pages?.list ?? []).find((p) => p.id === props().spacePicker);
+    const ids = new Set(page?.spaces ?? []);
+    const list = spaces().filter((s) => ids.has(s.id));
+    const KEYS = [..."1234qwerasdfzxcv5678tyuighjkbn"];
+    const close = () => closeOverlay(props().overlay);
+    const go = (i) => { const s = list[i]; if (!s) return; close(); run("space.select", { id: s.id }); };
+    const cur = Math.max(0, list.findIndex((s) => s.active));
+    if (this.at === null || this.at === undefined || this.at >= list.length) this.at = cur;
+    const tone = { blocked: t.blocked, done: t.done, working: t.working };
+    return v_flex().id("space-picker").track_focus(this.handle).w_full().min_h(0).p(8).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        const k = (e.key ?? "").toLowerCase();
+        if (k === "escape") { close(); cx.stop_propagation(); return; }
+        if (k === "down") this.at = (this.at + 1) % Math.max(1, list.length);
+        else if (k === "up") this.at = (this.at + list.length - 1) % Math.max(1, list.length);
+        else if (k === "enter") { go(this.at); return; }
+        else if (k === "left" || (k === "tab" && e.modifiers?.shift)) {
+          close();
+          openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
+          cx.stop_propagation();
+          return;
+        } else {
+          const i = KEYS.indexOf(k);
+          if (i >= 0 && i < list.length) { go(i); cx.stop_propagation(); }
+          return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(h_flex().px(8).pt(4).pb(8).gap(7).items_center().text_size(11.5).text_color(t.dim)
+        .when(Boolean(page), (el) => el.child(div().size(8).rounded(4).bg(page.color ?? t.dim)))
+        .child(div().flex_1().truncate().child(`Spaces in ${page?.name ?? "this project"}`)).child("←: projects · Esc"))
+      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child("No spaces here yet.")))
+      .children(list.map((s, i) => {
+        const colors = shared("space.colors") ?? {};
+        const c = colors[s.id] ?? "ansi6";
+        const fill = c.startsWith("#") ? c : (MARK[c] ?? t[c]);
+        return h_flex().id(`pick-space-${s.id}`).h(34).px(8).gap(10).rounded(8).items_center().cursor_pointer()
+          .when(i === this.at, (el) => el.bg(t.selected))
+          .hover((st) => st.bg(t.hover))
+          .on_click(() => go(i))
+          .child(h_flex().size(20).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(s.name)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).when(s.active, (el) => el.font_semibold()).child(s.name))
+          .when(Boolean(s.machine), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(s.machine)))
+          .when(Boolean(tone[s.status]), (el) => el.child(div().size(7).rounded(4).bg(tone[s.status])))
+          .when(i < KEYS.length, (el) => el.child(div().w(20).h(20).flex_none().flex().items_center().justify_center().rounded(5)
+            .bg(t.raised).border_1().border_color(t.border).text_size(11).font_semibold().text_color(t.muted).child(KEYS[i].toUpperCase())));
       }));
   }
 
@@ -1574,6 +1637,7 @@ export default class Spaces extends View {
     if (option) this.paging = option !== "off";
     if (props()?.project) return this.projectOverlay(t);
     if (props()?.pagePicker) return this.pagePicker(t);
+    if (props()?.spacePicker) return this.spacePicker(t);
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
