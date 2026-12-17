@@ -13,6 +13,15 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
+// A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
+function tint(base, color, amount) {
+  const hex = (c) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(c ?? "") ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null);
+  const a = hex(base), b = hex(color);
+  if (!a || !b) return base;
+  const alpha = base.length === 9 ? base.slice(7) : "";
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * amount).toString(16).padStart(2, "0")).join("") + alpha;
+}
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -87,6 +96,9 @@ function reviveCommand(bot, alone) {
 const RECENT = 10 * 60000;
 // Pages: one project per page, like Arc's spaces. Spaces in no project share the last page.
 const LOOSE = "loose";
+// A project's color when it has none of its own: one of these, from its id, so it stays put.
+const PAGE_COLORS = ["#5b8def", "#e3814f", "#22a99a", "#8b7cf6", "#d9649a", "#3fae6a", "#d8a63a", "#5bb4d9"];
+const colorOf = (p) => p?.color || (p ? PAGE_COLORS[[...p.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PAGE_COLORS.length] : null);
 // A swipe turns the page when let go past this share of the list's width, or quickly (px/ms).
 const SWIPE_SHARE = 0.28;
 const FLICK = 0.5;
@@ -206,6 +218,7 @@ export default class Spaces extends View {
       this.iconInput = InputState.new({ value: this.iconText });
       this.iconInput.on("change", (_e, cx) => { this.iconText = this.iconInput.value(); cx.notify(); });
       this.iconInput.on("submit", () => this.nameProject());
+      this.colorPick = projects().find((p) => p.id === pj.id)?.color ?? null;
       this.input.focus();
       cx.timer.after(600, () => this.input.focus());
       this.handle = cx.focus_handle();
@@ -411,7 +424,8 @@ export default class Spaces extends View {
     closeOverlay(props().overlay);
     if (!name) return;
     const icon = this.iconText.trim();
-    if (pj.id) { saveProjects(projects().map((p) => (p.id === pj.id ? { ...p, name, icon } : p))); return; }
+    const color = this.colorPick ? { color: this.colorPick } : {};
+    if (pj.id) { saveProjects(projects().map((p) => (p.id === pj.id ? { ...p, name, icon, ...color } : p))); return; }
     // A name already in use joins that project instead of making a second one.
     const same = projects().find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
     if (same) {
@@ -420,8 +434,16 @@ export default class Spaces extends View {
       return;
     }
     const id = `pj${Date.now().toString(36)}`;
-    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(pj.machine ? { machine: pj.machine } : {}) }]);
+    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(pj.machine ? { machine: pj.machine } : {}), ...color }]);
     projectDialog({ mode: "spaces", id, heads: pj.heads ?? [], machine: pj.machine });
+  }
+
+  // A row of colors to pick a project's from; `now` is ringed.
+  swatches(t, now, pick) {
+    return h_flex().gap(6).flex_wrap().children(PAGE_COLORS.map((c) => div().id(`pj-color-${c}`).size(20).rounded(10).bg(c).cursor_pointer()
+      .border_2().border_color(now === c ? t.foreground : "#00000000")
+      .hover((s) => s.opacity(0.8))
+      .on_click((_e, cx) => pick(c, cx))));
   }
 
   projectOverlay(t) {
@@ -444,6 +466,8 @@ export default class Spaces extends View {
         .child(div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child("Icon"))
         .child(Input.new(this.iconInput).h(36).px(10).rounded(9).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
         .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Empty: the favicon found in its spaces' repos. Or an emoji, or an image file's path (svg, png)."))
+        .child(div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child("Color"))
+        .child(this.swatches(t, this.colorPick ?? colorOf(projects().find((p) => p.id === pj.id)), (c, cx) => { this.colorPick = c; cx.notify(); }))
         .child(h_flex().pt(20).gap(8).justify_end()
           .child(button("pj-cancel", "Cancel", false, close))
           .child(button("pj-save", pj.id ? "Save" : "Next", true, () => this.nameProject())));
@@ -470,6 +494,8 @@ export default class Spaces extends View {
             .when(Boolean(h.machine), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(h.machine)))
             .when(Boolean(other), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(`in ${other.name}`)));
         })))
+      .child(div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child("Color"))
+      .child(this.swatches(t, colorOf(p), (c, cx) => { saveProjects(projects().map((k) => (k.id === p.id ? { ...k, color: c } : k))); cx.notify(); }))
       .child(h_flex().pt(16).gap(8).items_center()
         .child(item("pj-rename", "Rename", () => { close(); projectDialog({ mode: "name", id: p.id }); }))
         .child(item("pj-delete", "Delete project", () => { close(); saveProjects(projects().filter((k) => k.id !== p.id)); }).text_color(t.blocked).tooltip("Its spaces stay, ungrouped"))
@@ -766,6 +792,10 @@ export default class Spaces extends View {
   currentPage() {
     if (!this.pages.includes(this.page)) this.page = this.pages[0] ?? null;
     return this.page;
+  }
+
+  pageColor(id) {
+    return id === LOOSE ? null : colorOf(projects().find((p) => p.id === id));
   }
 
   pageName(id) {
@@ -1345,15 +1375,15 @@ export default class Spaces extends View {
     }
     const cur = this.currentPage();
     const ids = [...this.pageOf].filter(([, p]) => p === cur).map(([id]) => id);
-    const key = JSON.stringify([cur, ids]);
+    const key = JSON.stringify([cur, ids, this.pageColor(cur)]);
     if (key !== this.published) {
       this.published = key;
-      cx.timer.after(1, () => setShared("space.page", { id: cur, name: this.pageName(cur), spaces: ids }));
+      cx.timer.after(1, () => setShared("space.page", { id: cur, name: this.pageName(cur), color: this.pageColor(cur), spaces: ids }));
     }
     // Every page, for the pages-dock block.
     const all = this.pages.map((id) => {
       const p = projects().find((k) => k.id === id);
-      return { id, name: this.pageName(id), loose: id === LOOSE, file: this.icons[id]?.file ?? null,
+      return { id, name: this.pageName(id), color: this.pageColor(id), loose: id === LOOSE, file: this.icons[id]?.file ?? null,
         emoji: p?.icon && !isPath(p.icon) ? p.icon : null, spaces: [...this.pageOf].filter(([, k]) => k === id).map(([s]) => s) };
     });
     const pagesKey = JSON.stringify([cur, all]);
@@ -1396,7 +1426,9 @@ export default class Spaces extends View {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+    // On a page, the list takes on a little of its project's color, as Arc's spaces do.
+    const hue = paging ? this.pageColor(this.page) : null;
+    return v_flex().size_full().min_h(0).bg(hue ? tint(t.chrome, hue, 0.14) : t.chrome).text_size(13)
       .on_size_change((size, cx) => { this.width = Math.max(120, size.width / (settings()?.zoom || 1)); })
       // Anywhere on the block, header and page icons too.
       .on_scroll_wheel((e, cx) => this.onSwipe(e, cx))
@@ -1405,7 +1437,7 @@ export default class Spaces extends View {
         .when(!collapsed && !paging, el => el.child("Spaces"))
         // On a page, its name and icon say where you are.
         // Click it to edit the project: its spaces, name, icon.
-        .when(paging, el => el.child(h_flex().id("page-title").gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(t.foreground)
+        .when(paging, el => el.child(h_flex().id("page-title").gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(hue ? tint(t.foreground, hue, 0.45) : t.foreground)
           .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon")
             .on_click(() => this.editPage(this.page)))
           .child(this.pageIcon(this.page, t, 16)).child(div().truncate().child(this.pageName(this.page) || "Spaces"))))
