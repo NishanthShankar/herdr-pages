@@ -1916,7 +1916,9 @@ export default class Spaces extends View {
     this.ordered();
     if (this.adopt) {
       const born = sp.find((s) => !this.adopt.known.has(s.id));
-      if (born) { assign(born.id, this.adopt.page); this.adopt = null; }
+      // This frame's map was drawn before the space joined: file it now, or the page
+      // below would follow the new (active) space to Other spaces.
+      if (born) { assign(born.id, this.adopt.page); this.pageOf.set(born.id, this.adopt.page); this.adopt = null; }
       else if (Date.now() - this.adopt.at > 15000) this.adopt = null;
     }
     const active = sp.find((s) => s.active)?.id;
