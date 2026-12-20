@@ -1924,8 +1924,20 @@ export default class Spaces extends View {
     const active = sp.find((s) => s.active)?.id;
     const page = active && this.pageOf.get(active);
     if (active && active !== this.lastActive) {
-      this.lastActive = active;
-      if (page && page !== this.page) { this.page = page; localStorage.setItem("page", page); }
+      // The space you were in closed and Herdr picked one on another page: stay, and go to a
+      // space left on this page. Only when this page is empty does the page follow.
+      const closed = this.lastActive && !sp.some((s) => s.id === this.lastActive);
+      const rows = closed && page && page !== this.page ? this.ordered().filter((r) => (r.project ?? LOOSE) === this.page) : [];
+      // The one next to it in the list, else the one before, on the same machine if it can.
+      const was = this.pageOrder ?? [], at = was.indexOf(this.lastActive);
+      const near = [...was.slice(at + 1), ...was.slice(0, at).reverse()].map((id) => rows.find((r) => r.w.id === id)).filter(Boolean);
+      const host = (id) => (id.includes("/") ? id.split("/")[0] : null);
+      const stay = near.find((r) => host(r.w.id) === host(this.lastActive)) ?? near[0] ?? rows[0];
+      if (stay) { this.lastActive = stay.w.id; run("space.select", { id: stay.w.id }); }
+      else {
+        this.lastActive = active;
+        if (page && page !== this.page) { this.page = page; localStorage.setItem("page", page); }
+      }
     }
     if (active && page && page === this.page && this.lastIn[page] !== active) {
       this.lastIn[page] = active;
@@ -1933,6 +1945,7 @@ export default class Spaces extends View {
     }
     const cur = this.currentPage();
     const ids = [...this.pageOf].filter(([, p]) => p === cur).map(([id]) => id);
+    this.pageOrder = ids;
     const key = JSON.stringify([cur, ids, this.pageColor(cur)]);
     if (key !== this.published) {
       this.published = key;
