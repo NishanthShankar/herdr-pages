@@ -395,6 +395,9 @@ export default class Spaces extends View {
       }
     });
     this.adopt = null; // { page, known, at }: a space made from a page joins it
+    this.started = Date.now();
+    this.filed = new Set(); // spaces checked for a page to join (a new worktree joins the page it was made on)
+    this.madeOn = new Map(); // a new space -> the page shown when it came, until its git is known
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
@@ -1075,21 +1078,29 @@ export default class Spaces extends View {
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
+    const of = new Map();
+    for (const p of projects()) for (const id of p.spaces) if (!of.has(id)) of.set(id, p.id);
+    // A worktree goes under its repo's main checkout in the same project, else the first one.
+    const headOf = new Map();
+    for (const k of list) {
+      if (!nested(k)) continue;
+      const heads = list.filter((h) => h.g && !h.g.linked && h.g.repo === k.g.repo);
+      headOf.set(k.w.id, (of.has(k.w.id) && heads.find((h) => of.get(h.w.id) === of.get(k.w.id))) || heads[0]);
+    }
+    const placed = new Set(); // repos whose worktrees are listed
     for (const r of list) {
       if (nested(r)) continue;
       const head = { ...r, tree: null, kids: 0, group: [r.w.id] };
       out.push(head);
-      if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
+      if (!r.g || r.g.linked) continue;
+      const kids = list.filter((k) => nested(k) && headOf.get(k.w.id) === r);
+      if (!kids.length) continue;
       placed.add(r.g.repo);
-      const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
       head.kids = kids.length;
       head.group.push(...kids.map((k) => k.w.id));
       kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
     }
     // A project's spaces sit together, where its first one is, each with its worktrees.
-    const of = new Map();
-    for (const p of projects()) for (const id of p.spaces) if (!of.has(id)) of.set(id, p.id);
     const blocks = [];
     for (const r of out) r.tree ? blocks.at(-1).push(r) : blocks.push([r]);
     const side = (b) => JSON.stringify([of.get(b[0].w.id) ?? null, b[0].w.machine ?? null]);
@@ -1910,6 +1921,28 @@ export default class Spaces extends View {
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
+  // A worktree made while a page is shown joins that page's project, when that project has
+  // the repo's main checkout (and nothing filed it already). Spaces there at startup are left be.
+  fileNew(sp) {
+    const now = Date.now(), ps = panes();
+    for (const s of sp) {
+      if (this.filed.has(s.id)) continue;
+      const born = this.born[s.id];
+      if (born === undefined) continue;
+      if (born < this.started + 5000) { this.filed.add(s.id); continue; }
+      if (!this.madeOn.has(s.id)) this.madeOn.set(s.id, this.page);
+      const key = where(s, ps);
+      if (!(key in this.git) && now - born < 15000) continue;
+      const g = this.git[key];
+      const page = this.madeOn.get(s.id);
+      this.filed.add(s.id);
+      this.madeOn.delete(s.id);
+      if (!g?.linked || !page || page === LOOSE || projects().some((p) => p.spaces.includes(s.id))) continue;
+      const home = this.ordered().some((r) => !r.tree && r.project === page && r.g && !r.g.linked && r.g.repo === g.repo);
+      if (home) { assign(s.id, page); this.pageOf.set(s.id, page); }
+    }
+  }
+
   // Pages follow the space you go to (from an agent, a key, another mod), remember it,
   // adopt spaces made from a page, and tell other mods which spaces the page holds.
   trackPage(sp, cx) {
@@ -1921,9 +1954,11 @@ export default class Spaces extends View {
       if (born) { assign(born.id, this.adopt.page); this.pageOf.set(born.id, this.adopt.page); this.adopt = null; }
       else if (Date.now() - this.adopt.at > 15000) this.adopt = null;
     }
+    this.fileNew(sp);
     const active = sp.find((s) => s.active)?.id;
     const page = active && this.pageOf.get(active);
-    if (active && active !== this.lastActive) {
+    // A new space waits for its git before the page follows it: a worktree may join this page.
+    if (active && active !== this.lastActive && !this.madeOn.has(active)) {
       // The space you were in closed and Herdr picked one on another page: stay, and go to a
       // space left on this page. Only when this page is empty does the page follow.
       const closed = this.lastActive && !sp.some((s) => s.id === this.lastActive);
