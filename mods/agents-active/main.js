@@ -52,15 +52,6 @@ function toggleSidebar() {
 // and at an emoji ("🔴 login", "❤️ deploy"), except for known status marks.
 const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-// A folder, short: a Herdr worktree as "repo › worktree", else its own name.
-function shortFolder(path) {
-  if (!path) return null;
-  const wt = /\/\.herdr\/worktrees\/([^/]+)\/([^/]+)/.exec(path);
-  if (wt) return `${wt[1]} › ${wt[2]}`;
-  const parts = path.replace(/^\/(?:Users|home)\/[^/]+/, "~").split(/[\\/]/).filter(Boolean);
-  return parts.at(-1) ?? "/";
-}
-
 function leadPanes(all) {
   const leads = new Map();
   for (const p of all) {
@@ -473,9 +464,7 @@ export default class Agents extends View {
     // agent's own title, never an automatic tab number unless two rows would
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
-    const allPanes = panes();
-    const leads = leadPanes(allPanes);
-    const cwdOf = new Map(allPanes.map((p) => [p.pane, p.cwd]));
+    const leads = leadPanes(panes());
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -492,9 +481,7 @@ export default class Agents extends View {
 
     const row = (a, i, subs = [], inPast = false) => {
       const pic = icon(a.program, 16, t.foreground);
-      const folder = cwdOf.get(a.pane) ?? null;
-      // Holding ⌥ shows each row's folder in place of what it's doing.
-      const more = this.peek ? shortFolder(folder) ?? detail.get(a.address) : detail.get(a.address);
+      const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
@@ -548,8 +535,11 @@ export default class Agents extends View {
         .child(svg(`mods/workspace-chrome/${inPast ? "plus" : "x"}.svg`).size(13));
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
-      const full = byPriority || byRecent || isPinned || (this.peek && Boolean(folder));
-      const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      const full = byPriority || byRecent || isPinned;
+      // One name a row. Without a space header above, the space's name; holding ⌥ swaps
+      // every row to the bot's own name (a named tab or its title).
+      const botName = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      const name = full && !this.peek ? a.space_name || label(a) : botName;
       return h_flex()
         .id(`ag-${a.address}`)
         .relative()
@@ -580,10 +570,10 @@ export default class Agents extends View {
             cx.notify();
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().id(`ag-name-${a.address}`).min_w(0).max_w(full && more ? 120 : 200).truncate().when(isPinned, (el) => el.font_medium())
-            .when(Boolean(folder), (el) => el.tooltip(folder.replace(/^\/(?:Users|home)\/[^/]+/, "~")))
-            .text_color(idle && !isPinned ? t.muted : t.foreground).child(name))
-          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+          .child(div().id(`ag-name-${a.address}`).min_w(0).max_w(200).truncate().when(isPinned, (el) => el.font_medium())
+            .tooltip(String((full && !this.peek ? botName : a.space_name || label(a)) || ""))
+            .text_color(idle && !isPinned ? t.muted : t.foreground).child(String(name || a.program?.name || a.address)))
+          )
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address && Boolean(away), el => el.child(away))
@@ -645,7 +635,7 @@ export default class Agents extends View {
     return v_flex()
       .size_full()
       .min_h(0)
-      // Holding ⌥ (any pointer move in the window tells) peeks at folders.
+      // Holding ⌥ (any pointer move in the window tells) shows bot names.
       .on_window_mouse_move((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.peek)) { this.peek = alt; cx.notify(); } })
       .on_modifiers_changed((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.peek)) { this.peek = alt; cx.notify(); } })
       // A sideways two-finger swipe here turns the spaces list's page too.
