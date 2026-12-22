@@ -1,6 +1,7 @@
 {
   "global": {
     "cmd-k": "spaces-fold.pick",
-    "cmd-j": "spaces-fold.pick-space"
+    "cmd-j": "spaces-fold.pick-space",
+    "cmd-alt-b": "spaces-fold.names"
   }
 }

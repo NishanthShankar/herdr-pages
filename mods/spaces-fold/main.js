@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 // The agents list, hosted inside each page when the block's props say { agents: true }: a copy
 // of mods/agents-active/main.js (mods can't import from each other's folders).
-import Agents, { HUB } from "./agents.js";
+import Agents, { HUB, swapNames } from "./agents.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -386,6 +386,8 @@ export default class Spaces extends View {
         else if (c.startsWith("drop-")) this.dropOnPage(c.slice(5), cx);
         else if (c.startsWith("edit-")) this.editPage(c.slice(5));
         else if (c.startsWith("name-")) projectDialog({ mode: "name", id: c.slice(5) });
+        // Bot names or space names in the agents list ("cmd-alt-b": "spaces-fold.names").
+        else if (c === "names") swapNames();
         // The page picker (bound to a key in keys.json: "cmd-k": "spaces-fold.pick").
         else if (c === "pick") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
         // The spaces of the page shown ("cmd-j": "spaces-fold.pick-space").

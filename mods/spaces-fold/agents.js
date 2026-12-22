@@ -7,6 +7,9 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 
 // When spaces-fold hosts this view, it puts its swipe handler here, so a swipe over the agents
 // reaches it directly (same event, same frame) instead of as a command.
+// Rows show their space's name, or every one the bot's own. Shared, so both lists agree.
+export const showBots = () => shared("agents.names") === "bot";
+export const swapNames = () => setShared("agents.names", showBots() ? "space" : "bot");
 export const HUB = { onSwipe: null, lists: new Set() };
 
 // A theme color with a little of a project's color mixed in (both #rrggbb[aa]); base when either isn't.
@@ -113,7 +116,6 @@ export default class Agents extends View {
   }
 
   init(p, cx) {
-    this.alt = false; // ⌥ held: rows show bot names
     if (p?.embedded) {
       this.embed = p;
       this.slide = { off: 0, soft: true };
@@ -150,6 +152,7 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (c === "names") { swapNames(); continue; }
         if (!c.startsWith("slide:")) continue;
         const [, off, soft, nb, dir, w, cur, bg] = c.split(":");
         this.slide = { off: Number(off) || 0, soft: soft === "1", nb: nb || null, dir: Number(dir) || 0, w: Number(w) || 260, cur: cur || null, bg: bg || null };
@@ -537,10 +540,10 @@ export default class Agents extends View {
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || byRecent || isPinned;
-      // One name a row. Without a space header above, the space's name; holding ⌥ swaps
-      // every row to the bot's own name (a named tab or its title).
+      // One name a row. Without a space header above, the space's name; clicking the Agents
+      // heading (or its key) swaps every row to the bot's own name (a named tab or its title).
       const botName = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
-      const name = full && !this.alt ? a.space_name || label(a) : botName;
+      const name = full && !showBots() ? a.space_name || label(a) : botName;
       return h_flex()
         .id(`ag-${a.address}`)
         .relative()
@@ -572,7 +575,7 @@ export default class Agents extends View {
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
           .child(div().id(`ag-name-${a.address}`).min_w(0).max_w(200).truncate().when(isPinned, (el) => el.font_medium())
-            .tooltip(String((full && !this.alt ? botName : a.space_name || label(a)) || ""))
+            .tooltip(String((full && !showBots() ? botName : a.space_name || label(a)) || ""))
             .text_color(idle && !isPinned ? t.muted : t.foreground).child(String(name || a.program?.name || a.address)))
           )
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
@@ -636,9 +639,6 @@ export default class Agents extends View {
     return v_flex()
       .size_full()
       .min_h(0)
-      // Holding ⌥ (any pointer move in the window tells) shows bot names.
-      .on_window_mouse_move((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.alt)) { this.alt = alt; cx.notify(); } })
-      .on_modifiers_changed((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.alt)) { this.alt = alt; cx.notify(); } })
       // A sideways two-finger swipe here turns the spaces list's page too.
       .on_scroll_wheel((e, cx) => this.swipe(e, cx))
       // The spaces list's page color, a little, so the page reads as one place.
@@ -664,7 +664,10 @@ export default class Agents extends View {
             .justify_between()
             // The heading slides with the page, like the rows; the buttons stay.
             .child(div().id(`ag-title-${pageId}`).relative().text_size(11.5).font_medium().text_color(t.dim)
-              .left(off).spring("left", springy).child("Agents"))
+              .hover((s) => s.text_color(t.foreground))
+              .on_click(() => swapNames())
+              .tooltip(showBots() ? "Showing bot names. Click for space names" : "Showing space names. Click for bot names")
+              .left(off).spring("left", springy).child(showBots() ? "Agents · bot names" : "Agents"))
             .child(h_flex().gap(10).items_center()
               .child(div()
                 .id("ag-pin")
@@ -697,7 +700,7 @@ export default class Agents extends View {
       .when(Boolean(besideRows), (el) => el.child(v_flex().id(`ag-beside-${this.slide.nb}`).absolute().top(0).bottom(0).w(W)
         .left(off + this.slide.dir * W).spring("left", springy)
         .child(div().h(1).mx(8).flex_none().bg(t.border))
-        .child(h_flex().px(16).h(40).pt(14).pb(5).flex_none().items_center().child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents")))
+        .child(h_flex().px(16).h(40).pt(14).pb(5).flex_none().items_center().child(div().text_size(11.5).font_medium().text_color(t.dim).child(showBots() ? "Agents · bot names" : "Agents")))
         .child(v_flex().flex_1().min_h(0).px(8).overflow_hidden().children(besideRows))))
       .when(collapsed, (el) =>
         el.child(
