@@ -13,7 +13,6 @@ import { View, div, svg, image } from "gpui-kit";
 // The agents list, hosted inside each page when the block's props say { agents: true }: a copy
 // of mods/agents-active/main.js (mods can't import from each other's folders).
 import Agents, { HUB } from "./agents.js";
-import { pruneKeys } from "./session-keys.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -419,8 +418,6 @@ export default class Spaces extends View {
     cx.timer.every(2000, (cx) => { this.trackBots(cx); this.projectIcons(cx); });
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
-    // Session shortcuts (the session-keys mod) go away once their session ends.
-    cx.timer.every(15000, () => { pruneKeys().catch(() => {}); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
