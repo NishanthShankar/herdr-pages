@@ -84,9 +84,18 @@ async function both(a, b) {
 // Revive: a bot whose terminal was lost (a crash, a reboot, a dead battery) comes back as a
 // plain shell at the same address. What to type there to get the bot back.
 const quote = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+// On Windows the shell is PowerShell: plain paths go bare (cmd takes those too), a quote inside
+// quotes is doubled, and a quoted program needs & in front or it's only a string.
+const onWindows = (program) => /^[a-z]:[\\/]|\\|\.(exe|cmd|bat|ps1)$/i.test(program);
+const quoteWin = (a) => (/^[\w:\\./=+-]+$/.test(a) ? a : `'${a.replace(/'/g, "''")}'`);
+function commandLine(argv) {
+  if (!onWindows(argv[0])) return argv.map(quote).join(" ");
+  const line = argv.map(quoteWin).join(" ");
+  return line.startsWith("'") ? `& ${line}` : line;
+}
 function reviveCommand(bot, alone) {
   const argv = bot.argv?.length ? bot.argv : ["claude"];
-  if ((bot.key ?? "claude") !== "claude") return argv.map(quote).join(" ");
+  if ((bot.key ?? "claude") !== "claude") return commandLine(argv);
   // Its flags stay (each with its value); what it was told to resume or do goes.
   const keep = [];
   for (let i = 1; i < argv.length; i++) {
@@ -99,7 +108,7 @@ function reviveCommand(bot, alone) {
   // Its own conversation when known. Else the folder's latest, unless another bot
   // shares the folder: then Claude's picker, so two don't resume the same one.
   const how = bot.sid ? ["--resume", bot.sid] : alone ? ["-c"] : ["--resume"];
-  return [argv[0], ...keep, ...how].map(quote).join(" ");
+  return commandLine([argv[0], ...keep, ...how]);
 }
 // How long after a bot's last change of state its space still shows through a folded
 // project or folded worktrees.
