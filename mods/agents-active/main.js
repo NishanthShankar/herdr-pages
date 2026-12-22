@@ -113,6 +113,7 @@ export default class Agents extends View {
   }
 
   init(p, cx) {
+    this.alt = false; // ⌥ held: rows show bot names
     if (p?.embedded) {
       this.embed = p;
       this.slide = { off: 0, soft: true };
@@ -539,7 +540,7 @@ export default class Agents extends View {
       // One name a row. Without a space header above, the space's name; holding ⌥ swaps
       // every row to the bot's own name (a named tab or its title).
       const botName = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
-      const name = full && !this.peek ? a.space_name || label(a) : botName;
+      const name = full && !this.alt ? a.space_name || label(a) : botName;
       return h_flex()
         .id(`ag-${a.address}`)
         .relative()
@@ -571,7 +572,7 @@ export default class Agents extends View {
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
           .child(div().id(`ag-name-${a.address}`).min_w(0).max_w(200).truncate().when(isPinned, (el) => el.font_medium())
-            .tooltip(String((full && !this.peek ? botName : a.space_name || label(a)) || ""))
+            .tooltip(String((full && !this.alt ? botName : a.space_name || label(a)) || ""))
             .text_color(idle && !isPinned ? t.muted : t.foreground).child(String(name || a.program?.name || a.address)))
           )
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
@@ -636,8 +637,8 @@ export default class Agents extends View {
       .size_full()
       .min_h(0)
       // Holding ⌥ (any pointer move in the window tells) shows bot names.
-      .on_window_mouse_move((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.peek)) { this.peek = alt; cx.notify(); } })
-      .on_modifiers_changed((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.peek)) { this.peek = alt; cx.notify(); } })
+      .on_window_mouse_move((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.alt)) { this.alt = alt; cx.notify(); } })
+      .on_modifiers_changed((e, cx) => { const alt = Boolean(e.modifiers?.alt); if (alt !== Boolean(this.alt)) { this.alt = alt; cx.notify(); } })
       // A sideways two-finger swipe here turns the spaces list's page too.
       .on_scroll_wheel((e, cx) => this.swipe(e, cx))
       // The spaces list's page color, a little, so the page reads as one place.
