@@ -21,6 +21,10 @@ It also keeps what Spaces Fold had: fold a repo's worktrees under its main check
 
 ![Cmd+K: jump to a project with one key](docs/pick.gif)
 
+## On your phone
+
+[Herdr Pages web](https://github.com/NishanthShankar/herdr-pages-web) puts the same projects on your phone: a small server on your Mac and a web app on your Home Screen, reached over Tailscale. Swipe between pages with a finger, watch a bot's terminal live, reply to it, and get a notification when it needs you.
+
 ## Install
 
 Ask your agent to add `github.com/NishanthShankar/herdr-pages` to Herdr, or by hand:
