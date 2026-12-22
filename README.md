@@ -2,6 +2,8 @@
 
 Arc-style spaces for [Herdr](https://herdr.dev)'s sidebar. Group your spaces into projects, then give each project its own page: swipe sideways with two fingers to move between them, and the spaces, the bots and the sidebar's color all change with you.
 
+The story behind it, what went wrong and why it works this way: [neoshankar.com/open-source/herdr-pages](https://neoshankar.com/open-source/herdr-pages/)
+
 ![Swiping between projects: each page holds its spaces and bots, and the next one slides in beside it](docs/swipe.gif)
 
 ![Herdr Pages](preview.png)
