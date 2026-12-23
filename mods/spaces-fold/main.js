@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 // The agents list, hosted inside each page when the block's props say { agents: true }: a copy
 // of mods/agents-active/main.js (mods can't import from each other's folders).
-import Agents, { HUB, swapNames, copyButton, botIn } from "./agents.js";
+import Agents, { HUB, swapNames, toggleSidebar, copyButton, botIn } from "./agents.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -32,6 +32,8 @@ function tint(base, color, amount, fg) {
   return "#" + mix(Math.max(0, k)).map((v) => v.toString(16).padStart(2, "0")).join("") + alpha;
 }
 
+// The agents list as its own block, on screen.
+const agentsShown = () => { const a = find(layout(), "agents"); return Boolean(a && !a.hidden); };
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -1937,7 +1939,9 @@ export default class Spaces extends View {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
+      // A waiting or finished space's dot sits in the corner, so it never covers the number.
+      .child(glyph(w.status) === "●" ? div().absolute().top(2).right(1).size(7).rounded_full().bg(tone(t, w.status))
+        : div().absolute().right(1).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
   // A worktree made while a page is shown joins that page's project, when that project has
@@ -2131,6 +2135,14 @@ export default class Spaces extends View {
           .tooltip("New project: a group of spaces")
           .on_click(() => projectDialog({ mode: "name", heads: this.headList }))
           .child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
+        // On the macOS rail the button at the top gives way to the traffic lights, and the agents list
+        // that would unfold it is hidden or drawn on the pages: this is the way back.
+        .when(collapsed && window()?.platform === "macos" && !agentsShown(), el => el.child(div().id("sidebar-unfold").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+          .hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Show the whole sidebar")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(toggleSidebar)
+          .child(svg("mods/workspace-chrome/sidebar.svg").size(15))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => this.newSpace()).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().id(paging ? `space-list-${this.page}` : "space-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
