@@ -45,6 +45,7 @@ The same list as the shipped `spaces` mod (Herdr 0.1.18): a 31px header reading 
 
 Added:
 
+- **Copy button.** On hover, a 13px copy icon on each space and bot row copies the address `hc send` takes (`t7`, or `vps/t7` on another machine), then shows a check for 1.5 seconds. A space copies its focused bot's address, else the last active one's. No button on spaces without a bot.
 - **Row chevron.** At the right end of a main checkout's row, when that repo has worktree spaces listed under it. 11px `chevron-down` when open. When folded, it is `chevron-right` with the number of hidden worktrees before it in 11px dim text (`3 ›`). 20px tall, 3px side padding, 4px corners, dim; on hover it gets the hover background and foreground text. Tooltip: "Hide worktrees", or "Show 3 worktrees" when folded.
 - **Header chevron.** A 26px square button between "Spaces" and `+`, only when at least one repo has worktrees listed. 13px `chevron-down` while any repo is open, `chevron-right` when all are folded. Tooltip "Hide all worktrees" / "Show all worktrees". Hidden in the narrow rail (sidebar under 160px), like the "Spaces" label.
 

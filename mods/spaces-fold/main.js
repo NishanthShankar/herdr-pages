@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 // The agents list, hosted inside each page when the block's props say { agents: true }: a copy
 // of mods/agents-active/main.js (mods can't import from each other's folders).
-import Agents, { HUB, swapNames } from "./agents.js";
+import Agents, { HUB, swapNames, copyButton, botIn } from "./agents.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -1842,6 +1842,7 @@ export default class Spaces extends View {
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const bot = this.hoverSpace === w.id && this.pressed === null ? botIn(w.id) : null;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -1860,6 +1861,11 @@ export default class Spaces extends View {
           .when(fromIndex > i, line => line.top(0)),
       ))
       .when(Boolean(mark), (el) => el.child(dropLine(mark, t)))
+      .on_hover((over, cx) => {
+        if (over) this.hoverSpace = w.id;
+        else if (this.hoverSpace === w.id) this.hoverSpace = null;
+        cx.notify();
+      })
       .on_mouse_down("left", () => {
         this.grab = null;
         this.pressed = w.id;
@@ -1903,6 +1909,7 @@ export default class Spaces extends View {
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
+          .when(Boolean(bot), (el) => el.child(copyButton(bot.address, w.name, t)))
           .when(lost.length > 0, (el) => el.child(this.reviveButton(`space-revive-${w.id}`, lost, t)))
           .when(kids > 0, (el) => {
             const shut = this.shut.has(g.repo);

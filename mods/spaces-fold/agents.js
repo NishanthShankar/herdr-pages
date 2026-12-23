@@ -9,6 +9,26 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 // reaches it directly (same event, same frame) instead of as a command.
 // Rows show their space's name, or every one the bot's own. Shared, so both lists agree.
 export const showBots = () => shared("agents.names") === "bot";
+// The address `hc send` takes (t7, or vps/t7), copied by a button on a hovered row.
+let copied = null;
+export function copyButton(address, name, t) {
+  return div().id(`copy-${address}`).flex_none().p(2).rounded(4).text_color(copied === address ? t.done : t.dim).cursor_pointer()
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(copied === address ? `Copied ${address}` : `Copy ${name}'s address for hc send: ${address}`)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => {
+      cx.stop_propagation();
+      cx.write_to_clipboard(address);
+      copied = address;
+      cx.timer.after(1500, (cx) => { if (copied === address) copied = null; cx.notify(); });
+      cx.notify();
+    })
+    .child(svg(copied === address ? "mods/workspace-chrome/check.svg" : "mods/spaces-fold/copy.svg").size(13));
+}
+// The bot a space's row stands for: the focused one, else the last to do something.
+export const botIn = (space) => agents().filter((a) => a.space === space)
+  .sort((a, b) => Number(Boolean(b.focused)) - Number(Boolean(a.focused)) || (b.since ?? 0) - (a.since ?? 0))[0];
 export const swapNames = () => setShared("agents.names", showBots() ? "space" : "bot");
 export const HUB = { onSwipe: null, lists: new Set() };
 
@@ -581,6 +601,7 @@ export default class Agents extends View {
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address && Boolean(away), el => el.child(away))
+        .when(this.hovered === a.address, el => el.child(copyButton(a.address, String(name || a.address), t)))
         .when(this.hovered === a.address, el => el.child(pin))
         // Pinned says so with an icon: a background or an edge bar would read as selected.
         .when(isPinned && this.hovered !== a.address, el => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.accent)))
