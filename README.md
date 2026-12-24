@@ -61,15 +61,16 @@ Switch back to another layout first, then delete the files the install copied, a
 
 ```sh
 herdr-app do layout.switch '{"name":"main"}'
-cd ~/.config/herdr-app
-rm -rf mods/spaces-fold mods/agents-active mods/chrome-tint mods/pages-dock mods/pages-tabs layouts/pages.json
-rm -rf data/spaces-fold data/agents-active data/chrome-tint data/pages-dock data/pages-tabs
+rm -rf ~/.config/herdr-app/mods/spaces-fold ~/.config/herdr-app/mods/agents-active ~/.config/herdr-app/mods/chrome-tint
+rm -rf ~/.config/herdr-app/mods/pages-dock ~/.config/herdr-app/mods/pages-tabs ~/.config/herdr-app/layouts/pages.json
+rm -rf ~/.config/herdr-app/data/spaces-fold ~/.config/herdr-app/data/agents-active ~/.config/herdr-app/data/chrome-tint
+rm -rf ~/.config/herdr-app/data/pages-dock ~/.config/herdr-app/data/pages-tabs
 ```
 
 Use your own names if you renamed any of them when you installed. Then take the shortcuts out of `keys.json`, by hand or with:
 
 ```sh
-jq '.global |= with_entries(select(.value | tostring | startswith("spaces-fold.") | not))' keys.json > keys.json.new && mv keys.json.new keys.json
+jq '.global |= with_entries(select(.value | tostring | startswith("spaces-fold.") | not))' ~/.config/herdr-app/keys.json > ~/.config/herdr-app/keys.json.new && mv ~/.config/herdr-app/keys.json.new ~/.config/herdr-app/keys.json
 ```
 
 Your spaces, tabs and bots are not touched: pages only group them. What stays behind is a few entries in Herdr's `shared.json`, such as which page each space was on and the page colors. Herdr keeps that file itself; nothing reads those entries, and they come back into use only if you install Herdr Pages again.
