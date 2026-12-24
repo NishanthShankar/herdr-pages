@@ -288,6 +288,12 @@ export default class Spaces extends View {
       this.iconInput.on("change", (_e, cx) => { this.iconText = this.iconInput.value(); cx.notify(); });
       this.colorPick = projects().find((p) => p.id === pj.id)?.color ?? null;
       this.colorTouched = false; // only a color chosen in this dialog is saved with it
+      // A new page starts with the palette color fewest pages have, and keeps it unless changed.
+      if (!pj.id) {
+        const uses = (c) => projects().filter((p) => colorOf(p) === c).length;
+        this.colorPick = PAGE_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+        this.colorTouched = true;
+      }
       // Any color, typed as hex.
       this.hexInput = InputState.new({ value: this.colorPick ?? colorOf(projects().find((p) => p.id === pj.id)) ?? "" });
       this.hexInput.on("change", (_e, cx) => {
@@ -610,7 +616,8 @@ export default class Spaces extends View {
 
   // The picker: presets, a hue bar, an intensity bar, and the hex.
   picker(t) {
-    const now = this.colorPick ?? this.hexInput?.value() ?? "#5b8def";
+    const typed = this.hexInput?.value() ?? ""; // empty, or half a color while typing: not one to draw
+    const now = this.colorPick ?? (/^#[0-9a-f]{6}$/i.test(typed) ? typed : "#5b8def");
     const h = this.hue.value();
     const bar = (state, stops) => Slider.new(state).w_full().child(
       SliderTrack.new(state).flex().items_center().h(22).w_full().child(
@@ -817,10 +824,10 @@ export default class Spaces extends View {
       const card = v_flex().id("project-name").track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { this.endPreview(); close(); cx.stop_propagation(); } })
         .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).rounded(12).border_1().border_color("#000000")
-        .child(title(pj.id ? "Rename project" : pj.machine ? `New project on ${pj.machine}` : "New project"))
+        .child(title(pj.id ? "Rename project" : pj.machine ? `New page on ${pj.machine}` : "New page"))
         .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
         .child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground)))
-        .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A project groups spaces, with their worktrees. You pick its spaces next.")))
+        .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A page groups spaces, with their worktrees. You pick its spaces next.")))
         .child(div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child("Icon"))
         .child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.iconInput).h(36).px(10).rounded(9).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground)))
         .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Empty: the favicon found in its spaces' repos. Or an emoji, or an image file's path (svg, png)."))
@@ -1305,7 +1312,7 @@ export default class Spaces extends View {
             .child(svg(`mods/workspace-chrome/chevron-${all ? "right" : "down"}.svg`).size(13)));
         })
         .child(div().id("project-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
-          .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("New project: a group of spaces")
+          .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("New page: a group of spaces")
           .on_click(() => projectDialog({ mode: "name", heads: this.headList }))
           .child(svg("mods/workspace-chrome/folder-plus.svg").size(14)))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
@@ -1712,7 +1719,7 @@ export default class Spaces extends View {
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(connected, el => el.child(div().id(`machine-project-${m ?? "local"}`).flex_none().px(3).py(2).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(`New project on ${m ?? "this computer"}`)
+            .tooltip(`New page on ${m ?? "this computer"}`)
             .on_click((_e, cx) => { cx.stop_propagation(); projectDialog({ mode: "name", heads: this.headList, machine: m ?? undefined }); })
             .child(svg("mods/workspace-chrome/folder-plus.svg").size(12))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -2132,7 +2139,7 @@ export default class Spaces extends View {
         })
         .when(!collapsed, el => el.child(div().id("project-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
           .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip("New project: a group of spaces")
+          .tooltip("New page: a group of spaces")
           .on_click(() => projectDialog({ mode: "name", heads: this.headList }))
           .child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
         // On the macOS rail the button at the top gives way to the traffic lights, and the agents list
