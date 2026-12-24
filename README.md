@@ -42,7 +42,7 @@ Add the shortcuts from `keys.json` to your own `~/.config/herdr-app/keys.json` (
 
 Rename any mod or the layout first if you already have one by that name. Create a project with the folder button in the Spaces header, tick its spaces, and swipe.
 
-**Settings > Look > Pages** chooses where the icons go: at the bottom with Settings (default), above the agents, under the spaces, or off.
+**Settings > Look > Pages** chooses where the icons go: at the bottom with Settings (default), above the agents, under the spaces, or off. **Sidebar button** there chooses whether it folds the sidebar to a rail (default) or hides it; while hidden, a button by the window buttons brings it back.
 
 ## What's in it
 
@@ -52,8 +52,9 @@ Rename any mod or the layout first if you already have one by that name. Create 
 | `pages-dock` | The row of page icons, with Add machine and Settings beside it at the bottom. |
 | `agents-active` | The Agents list. In the `pages` layout the Spaces block hosts it inside each page (from `spaces-fold/agents.js`, a copy), so a project's spaces and bots move as one page; this mod still draws its pin and sort menus, and works as a block of its own in other layouts. |
 | `chrome-tint` | Herdr's top bar and sidebar footer, taking the page's color. |
+| `pages-tabs` | Herdr's tab bar, with a button that brings a hidden sidebar back. |
 
-`layouts/pages.json` is Herdr's main layout with these in place and the Pages option. To use them in a layout of your own, put `spaces-fold`, `agents-active` and `chrome-tint` where `spaces`, `agents` and `workspace-chrome` are, and copy the `pages-dock` blocks and the `options` block from `pages.json`. `spaces-fold` works alone too: its icons then sit under the spaces.
+`layouts/pages.json` is Herdr's main layout with these in place and the Pages option. To use them in a layout of your own, put `spaces-fold`, `agents-active`, `chrome-tint` and `pages-tabs` where `spaces`, `agents`, `workspace-chrome` and `tabs` are, and copy the `pages-dock` blocks and the `options` block from `pages.json`. `spaces-fold` works alone too: its icons then sit under the spaces.
 
 For other mods: the shared value `space.page` is the page shown (`{ id, name, color, spaces }`), `run("spaces-fold.swipe:<dx>:<dy>:<phase>")` passes a swipe to the list, and `spaces-fold.page-next` / `spaces-fold.page-prev` can be bound to keys.
 

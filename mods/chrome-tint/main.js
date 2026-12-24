@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, nextCommand } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, layoutOptions, nextCommand } from "herdr";
 // The blended color while a page slides in, from the spaces list.
 const TINT = { now: null };
 // A copy of Herdr's workspace-chrome (the brand row and the sidebar footer) that takes on the
@@ -37,6 +37,8 @@ const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
   const width = find(layout(), "sidebar")?.size?.px;
+  // Settings > Look > Sidebar button: Hide. pages-tabs draws the button that brings it back.
+  if (!narrow() && layoutOptions().sidebar_button === "hide") return run("layout.hide", { id: "sidebar" });
   if (!narrow()) setShared("sidebar.width", width);
   // Mods edited before the rail went by width still read the flag.
   setShared("sidebar.collapsed", !narrow());
