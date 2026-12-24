@@ -300,6 +300,13 @@ export default class Spaces extends View {
         this.colorPick = PAGE_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
         this.colorTouched = true;
       }
+      // A new page can start with a space on any machine, also one with no spaces yet, which no page
+      // lists. null: spaces you have; "": this computer; else a machine's name.
+      if (!pj.id && !pj.add) {
+        this.first = pj.machine ?? null;
+        this.machines = machines().filter((m) => m.name).map((m) => ({ name: m.name, state: m.layout === "unavailable" ? "unavailable" : "connected" }));
+        this.refreshMachines(cx);
+      }
       // Any color, typed as hex.
       this.hexInput = InputState.new({ value: this.colorPick ?? colorOf(projects().find((p) => p.id === pj.id)) ?? "" });
       this.hexInput.on("change", (_e, cx) => {
@@ -410,6 +417,8 @@ export default class Spaces extends View {
         else if (c.startsWith("drop-")) this.dropOnPage(c.slice(5), cx);
         else if (c.startsWith("edit-")) this.editPage(c.slice(5));
         else if (c.startsWith("name-")) projectDialog({ mode: "name", id: c.slice(5) });
+        // From the New page window: a page's first space, on the machine chosen there.
+        else if (c.startsWith("start-")) this.startPage(c.slice(6), cx);
         // Bot names or space names in the agents list ("cmd-alt-b": "spaces-fold.names").
         else if (c === "names") swapNames();
         // Move the space you are in to another page ("spaces-fold.move" in keys.json).
@@ -577,17 +586,47 @@ export default class Spaces extends View {
     if (!name) return;
     const icon = this.iconText.trim();
     const color = this.colorPick && this.colorTouched ? { color: this.colorPick } : {};
+    const first = this.first ?? null; // the machine its first space opens on, if one was chosen
+    const start = (id) => run(`spaces-fold.start-${encodeURIComponent(JSON.stringify({ page: id, machine: first }))}`);
     if (pj.id) { saveProjects(projects().map((p) => (p.id === pj.id ? { ...p, name, icon, ...color } : p))); return; }
     // A name already in use joins that project instead of making a second one.
     const same = projects().find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
     if (same) {
       if (pj.add) assign(pj.add, same.id);
+      if (first !== null) { start(same.id); return; }
       projectDialog({ mode: "spaces", id: same.id, heads: pj.heads ?? [], machine: pj.machine });
       return;
     }
     const id = `pj${Date.now().toString(36)}`;
-    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(pj.machine ? { machine: pj.machine } : {}), ...color }]);
+    saveProjects([...projects(), { id, name, icon, spaces: pj.add ? [pj.add] : [], ...(first || pj.machine ? { machine: first || pj.machine } : {}), ...color }]);
+    if (first !== null) { start(id); return; }
     projectDialog({ mode: "spaces", id, heads: pj.heads ?? [], machine: pj.machine });
+  }
+
+  // What a new page starts with: spaces you have (picked next), or a new space on a machine.
+  firsts() {
+    return [{ id: null, name: "Spaces I have" }, { id: "", name: "This computer" }, ...this.machines.map((m) => ({ id: m.name, name: m.name, off: m.state === "connected" ? null : (m.state ?? "asleep").replace(/_/g, " ") }))];
+  }
+  firstPicker(t) {
+    return h_flex().flex_wrap().gap(6).children(this.firsts().map((m) => {
+      const on = m.id === this.first;
+      return h_flex().id(`pj-first-${m.id ?? "none"}`).h(26).max_w_full().px(9).gap(6).items_center().rounded(7).border_1().text_size(12)
+        .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.background).text_color(m.off ? t.dim : t.foreground)
+        .when(Boolean(m.off), (el) => el.opacity(0.6).tooltip(`${m.name}: ${m.off}`))
+        .when(!m.off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.first = m.id; cx.notify(); }))
+        .when(m.id !== null, (el) => el.child(svg(`mods/workspace-chrome/${m.id ? "server" : "monitor"}.svg`).size(12).flex_none().text_color(t.dim)))
+        .child(div().min_w(0).truncate().child(m.name));
+    }));
+  }
+  // The arrows go through the machines that can be reached; ⌘↵ (Ctrl+Enter) saves.
+  nameKeys(e, cx) {
+    if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) this.nameProject();
+    else if ((e.key === "down" || e.key === "up") && this.first !== undefined) {
+      const list = this.firsts().filter((m) => !m.off), at = list.findIndex((m) => m.id === this.first);
+      this.first = list[(at + (e.key === "down" ? 1 : list.length - 1) + list.length) % list.length].id;
+      cx.notify();
+    } else return;
+    cx.stop_propagation();
   }
 
   // A color chosen in the dialog: kept for Save, shown on the project's page at once (at most
@@ -830,12 +869,16 @@ export default class Spaces extends View {
       // It floats over the window: drawn here with its own frame and a heavy black shadow
       // (in the clear margin around it, SHADOW px), so it reads as above everything.
       const card = v_flex().id("project-name").track_focus(this.handle)
-        .on_key_down((e, cx) => { if (e.key === "escape") { this.endPreview(); close(); cx.stop_propagation(); } })
+        .on_key_down((e, cx) => { if (e.key === "escape") { this.endPreview(); close(); cx.stop_propagation(); } else this.nameKeys(e, cx); })
         .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).rounded(12).border_1().border_color("#000000")
-        .child(title(pj.id ? "Rename page" : pj.machine ? `New page on ${pj.machine}` : "New page"))
+        .child(title(pj.id ? "Rename page" : "New page"))
         .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
         .child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground)))
-        .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A page groups spaces, with their worktrees. You pick its spaces next.")))
+        .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A page groups spaces, with their worktrees.")))
+        .when(this.first !== undefined, (el) => el
+          .child(h_flex().pt(14).pb(7).text_size(11.5).text_color(t.dim).child(div().flex_1().child("Start with")).child("↑↓"))
+          .child(this.firstPicker(t))
+          .child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.first === null ? "You pick them next." : `A new space opens on ${this.first || "this computer"}, in its home folder.`)))
         .child(div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child("Icon"))
         .child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.iconInput).h(36).px(10).rounded(9).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground)))
         .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Empty: the favicon found in its spaces' repos. Or an emoji, or an image file's path (svg, png)."))
@@ -843,7 +886,7 @@ export default class Spaces extends View {
         .child(this.picker(t))
         .child(h_flex().pt(20).gap(8).justify_end()
           .child(button("pj-cancel", "Cancel", false, () => { this.endPreview(); close(); }))
-          .child(button("pj-save", pj.id ? "Save" : "Next", true, () => this.nameProject())));
+          .child(button("pj-save", pj.id ? "Save" : (this.first ?? null) !== null ? "Create" : "Next", true, () => this.nameProject())));
       // A small, soft shadow: enough to lift it off what's behind.
       return div().size_full().p(SHADOW).child(div().rounded(12).shadow_md().child(card));
     }
@@ -1377,6 +1420,15 @@ export default class Spaces extends View {
     const page = this.paging ? this.page : null;
     if (page && page !== LOOSE) this.adopt = { page, known: new Set(spaces().map((s) => s.id)), at: Date.now() };
     run("space.new", machine === undefined ? {} : { machine });
+  }
+
+  startPage(raw, cx) {
+    let m;
+    try { m = JSON.parse(decodeURIComponent(raw)); } catch { return; }
+    if (typeof m?.page !== "string" || typeof m.machine !== "string") return;
+    if (this.paging) this.goPage(m.page, cx);
+    this.adopt = { page: m.page, known: new Set(spaces().map((s) => s.id)), at: Date.now() };
+    run("space.new", { machine: m.machine });
   }
 
   // Two fingers sideways on a trackpad turn the page, as in Arc: the list follows the fingers
