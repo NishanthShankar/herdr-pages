@@ -304,8 +304,7 @@ export default class Spaces extends View {
       // lists. null: spaces you have; "": this computer; else a machine's name.
       if (!pj.id && !pj.add) {
         this.first = pj.machine ?? null;
-        this.machines = machines().filter((m) => m.name).map((m) => ({ name: m.name, state: m.layout === "unavailable" ? "unavailable" : "connected" }));
-        this.refreshMachines(cx);
+        this.loadMachines(cx);
       }
       // Any color, typed as hex.
       this.hexInput = InputState.new({ value: this.colorPick ?? colorOf(projects().find((p) => p.id === pj.id)) ?? "" });
@@ -603,6 +602,11 @@ export default class Spaces extends View {
     projectDialog({ mode: "spaces", id, heads: pj.heads ?? [], machine: pj.machine });
   }
 
+  // Every machine you added: what is known at once, then its state now.
+  loadMachines(cx) {
+    this.machines = machines().filter((m) => m.name).map((m) => ({ name: m.name, state: m.layout === "unavailable" ? "unavailable" : "connected" }));
+    this.refreshMachines(cx);
+  }
   // What a new page starts with: spaces you have (picked next), or a new space on a machine.
   firsts() {
     return [{ id: null, name: "Spaces I have" }, { id: "", name: "This computer" }, ...this.machines.map((m) => ({ id: m.name, name: m.name, off: m.state === "connected" ? null : (m.state ?? "asleep").replace(/_/g, " ") }))];

@@ -95,8 +95,8 @@ const searchField = (v, t) => h_flex().h(36).flex_none().px(10).gap(8).items_cen
 function findKeys(v, e, count, above, cx) {
   if (e.key === "escape") { if (v.query) { v.query = ""; v.field.set_value(""); v.at = 0; } else close(v); }
   else if (e.key === "down" || e.key === "up") {
-    if (count) v.at = (v.at + (e.key === "down" ? 1 : count - 1)) % count;
-    v.rowsAt.scroll_to_item(v.at === 0 ? 0 : v.at + (above?.[v.at] ?? 0));
+    if (count) v.at = (e.key === "down" ? v.at + 1 : Math.max(v.at, 0) + count - 1) % count;
+    if (!above || v.at < above.length) v.rowsAt.scroll_to_item(v.at === 0 ? 0 : v.at + (above?.[v.at] ?? 0));
   } else return false;
   cx.stop_propagation();
   cx.notify();
@@ -136,6 +136,7 @@ const GROUPS = [["page", "Pages"], ["machine", "Machines"], ["both", "Both"]];
 export function listInit(v, cx, H) {
   findInit(v, cx, "Search by space, bot, page or machine");
   // Where each space was when this opened: a ticked row stays where it is instead of jumping away.
+  v.loadMachines(cx);
   v.was = new Map(H.projects().flatMap((p) => p.spaces.map((id) => [id, p.id])));
 }
 export function listView(v, t, H, p) {
@@ -153,9 +154,15 @@ export function listView(v, t, H, p) {
   const group = (r) => (by === "page" ? r.page ?? LOOSE : by === "machine" ? r.machine ?? HERE : `${r.page ?? LOOSE}/${r.machine ?? HERE}`);
   const inside = new Set(p.spaces), colors = shared("space.colors") ?? {};
   // What you type is most likely a space's own name: highlight that one, though its page or bot matches others.
-  if (v.typed) { v.typed = false; const q = v.query.trim().toLowerCase(); v.at = q ? Math.max(0, rows.findIndex((r) => r.name.toLowerCase().includes(q))) : 0; }
-  v.at = Math.min(v.at, Math.max(0, rows.length - 1));
-  v.take = (i, cx) => { const r = rows[i]; if (!r) return; v.at = i; H.assign(r.id, inside.has(r.id) ? null : p.id); cx.notify(); };
+  if (v.typed) { v.typed = false; const q = v.query.trim().toLowerCase(); v.at = !rows.length ? -1 : q ? Math.max(0, rows.findIndex((r) => r.name.toLowerCase().includes(q))) : 0; }
+  // After the spaces come the machines to open a new one on: ↑ from the first row gets there.
+  const on = v.firsts().slice(1), open = on.filter((m) => !m.off);
+  v.at = Math.min(v.at, rows.length + open.length - 1);
+  v.take = (i, cx) => {
+    const m = open[i - rows.length];
+    if (m) { close(v); run(`spaces-fold.start-${encodeURIComponent(JSON.stringify({ page: p.id, machine: m.id }))}`); return; }
+    const r = rows[i]; if (!r) return; v.at = i; H.assign(r.id, inside.has(r.id) ? null : p.id); cx.notify();
+  };
   const kids = [], above = [];
   let titles = 0;
   rows.forEach((r, i) => {
@@ -181,11 +188,11 @@ export function listView(v, t, H, p) {
       .when(by === "page" && Boolean(r.machine), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(r.machine)))
       .when(by === "machine" && Boolean(r.page), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(r.page === p.id ? "this page" : r.pageName))));
   });
-  v.count = rows.length;
+  v.count = rows.length + open.length;
   v.above = above;
   const turn = (k, cx) => { setShared("pages.group", k); v.at = 0; v.rowsAt.scroll_to_item(0); cx.notify(); };
   // As high as the whole list from the start, so the window keeps its size while you search.
-  v.tall = Math.max(v.tall ?? 0, Math.min(360, rows.length * 32 + titles * 28));
+  v.tall = Math.max(v.tall ?? 0, Math.min(320, rows.length * 32 + titles * 28));
   return v_flex().gap(12).min_h(0)
     .child(searchField(v, t))
     .child(h_flex().gap(8).items_center().child(div().flex_none().text_size(11.5).text_color(t.dim).child("Group by"))
@@ -195,7 +202,16 @@ export function listView(v, t, H, p) {
     .child(v_flex().id("pj-list").h(v.tall).min_h(0).overflow_y_scroll().track_scroll(v.rowsAt)
       .when(!rows.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child("No space matches.")))
       .children(kids))
-    .child(h_flex().gap(14).child(hint(t, "↑↓", "choose")).child(hint(t, "↵", "add or remove")).child(hint(t, "Tab", "group by")));
+    .child(v_flex().gap(7).child(div().text_size(11.5).text_color(t.dim).child("New space on"))
+      .child(h_flex().flex_wrap().gap(6).children(on.map((m) => {
+        const i = m.off ? -2 : rows.length + open.indexOf(m), at = i === v.at;
+        return h_flex().id(`pj-on-${m.id || "here"}`).h(26).max_w_full().px(9).gap(6).items_center().rounded(7).border_1().text_size(12)
+          .border_color(at ? t.accent : t.input).bg(at ? t.selected : t.background).text_color(m.off ? t.dim : t.foreground)
+          .when(Boolean(m.off), (el) => el.opacity(0.6).tooltip(`${m.name}: ${m.off}`))
+          .when(!m.off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => v.take(i, cx)))
+          .child(icon(m.id ? "server" : "monitor").size(12).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(m.name));
+      }))))
+    .child(h_flex().gap(14).child(hint(t, "↑↓", "choose")).child(hint(t, "↵", v.at >= rows.length ? "open a space there" : "add or remove")).child(hint(t, "Tab", "group by")));
 }
 export function listKeys(v, e, cx) {
   const by = shared("pages.group") ?? "page", at = Math.max(0, GROUPS.findIndex(([k]) => k === by));
