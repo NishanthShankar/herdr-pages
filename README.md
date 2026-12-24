@@ -32,18 +32,26 @@ It also keeps what Spaces Fold had: fold a repo's worktrees under its main check
 
 ## Install
 
-Ask your agent to add `github.com/NishanthShankar/herdr-pages` to Herdr, or by hand:
+Open Herdr first. Then ask your agent to add `github.com/NishanthShankar/herdr-pages` to Herdr, or by hand:
 
 ```sh
 git clone https://github.com/NishanthShankar/herdr-pages
-cp -R herdr-pages/mods/* ~/.config/herdr-app/mods/
-cp herdr-pages/layouts/pages.json ~/.config/herdr-app/layouts/
+cd herdr-pages
+for n in mods/* layouts/pages.json; do [ -e ~/.config/herdr-app/$n ] && echo "taken: $n"; done
+```
+
+If that prints anything, you already have a mod or layout by that name: rename the new one before copying (its folder or file, the `mod` names in `layouts/pages.json`, and the mod's own `mods/<name>/` paths). Then:
+
+```sh
+mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts
+cp -R mods/* ~/.config/herdr-app/mods/
+cp layouts/pages.json ~/.config/herdr-app/layouts/
 herdr-app do layout.switch '{"name":"pages"}'
 ```
 
-Add the shortcuts from `keys.json` to your own `~/.config/herdr-app/keys.json` (its `global` section), or bind `spaces-fold.pick`, `spaces-fold.pick-space` and `spaces-fold.names` to keys you prefer. `spaces-fold.move` moves the space you are in to another page.
+Add the shortcuts from `keys.json` to your own `~/.config/herdr-app/keys.json` (its `global` section), or bind `spaces-fold.pick`, `spaces-fold.pick-space` and `spaces-fold.names` to keys you prefer. To see whether a key is already taken, `grep -n -E '"(cmd-k|cmd-j|cmd-alt-b)"' ~/.config/herdr-app/keys.json` prints the lines that use them. `spaces-fold.move` moves the space you are in to another page.
 
-Rename any mod or the layout first if you already have one by that name. Create a page with the folder button in the Spaces header, tick its spaces, and swipe.
+Create a page with the folder button in the Spaces header, tick its spaces, and swipe.
 
 **Settings > Look > Pages** chooses where the icons go: at the bottom with Settings (default), above the agents, under the spaces, or off. **Sidebar button** there chooses whether it folds the sidebar to a rail (default) or hides it; while hidden, a button by the window buttons brings it back.
 
