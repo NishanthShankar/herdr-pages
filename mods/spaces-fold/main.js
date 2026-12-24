@@ -13,6 +13,7 @@ import { View, div, svg, image } from "gpui-kit";
 // The agents list, hosted inside each page when the block's props say { agents: true }: a copy
 // of mods/agents-active/main.js (mods can't import from each other's folders).
 import Agents, { HUB, swapNames, toggleSidebar, copyButton, botIn } from "./agents.js";
+import { openMenu, openMove, menuInit, menuView, findInit, moveView, listInit, listView, listKeys, head as dialogHead } from "./dialogs.js";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, Slider, SliderState, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, watchFolder, window, layout, props, closeOverlay, appHome, nextCommand, settings, layoutOptions } from "herdr";
 
@@ -235,7 +236,7 @@ const iconRank = (path) => {
 const SHADOW = 12;
 const projectDialog = (project) => openOverlay(project.mode === "name"
   ? { mod: "spaces-fold", kind: "window", key: "spaces-fold-project", frame: "none", width: 340 + SHADOW * 2, at: { x: (layout()?.children?.find?.((n) => n.id === "sidebar")?.size?.px ?? 268) * (settings()?.zoom || 1) + 24 - SHADOW, y: 70 - SHADOW }, props: { project } }
-  : { mod: "spaces-fold", kind: "dialog", width: 340, props: { project } });
+  : { mod: "spaces-fold", kind: "dialog", width: 460, props: { project } });
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -258,8 +259,13 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// What the windows in dialogs.js need from here.
+const H = { projects, assign, projectDialog, colorOf, spaceAvatar, MARK, place };
+
 export default class Spaces extends View {
   init(_props, cx) {
+    if (props()?.spaceMenu) return menuInit(this, cx, H);
+    if (props()?.move) return findInit(this, cx, "Search pages");
     // Opened as the page picker: only keys to take.
     if (props()?.pagePicker || props()?.spacePicker) {
       this.at = null; // starts on the page you are on
@@ -277,8 +283,8 @@ export default class Spaces extends View {
     // Opened as a project's dialog (its name, or its spaces): no list to keep up.
     const pj = props()?.project;
     if (pj) {
-      if (pj.mode !== "name") return;
-      this.text = projects().find((p) => p.id === pj.id)?.name ?? "";
+      if (pj.mode !== "name") { this.rename = (id) => projectDialog({ mode: "name", id }); return listInit(this, cx, H); }
+      this.text = projects().find((p) => p.id === pj.id)?.name ?? pj.name ?? "";
       this.input = InputState.new({ value: this.text });
       if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
       this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
@@ -406,6 +412,8 @@ export default class Spaces extends View {
         else if (c.startsWith("name-")) projectDialog({ mode: "name", id: c.slice(5) });
         // Bot names or space names in the agents list ("cmd-alt-b": "spaces-fold.names").
         else if (c === "names") swapNames();
+        // Move the space you are in to another page ("spaces-fold.move" in keys.json).
+        else if (c === "move") { const s = spaces().find((x) => x.active); if (s) openMove(this.heads.get(s.id) ?? s.id, this.headList); }
         // The page picker (bound to a key in keys.json: "cmd-k": "spaces-fold.pick").
         else if (c === "pick") openOverlay({ mod: "spaces-fold", kind: "dialog", width: 380, props: { pagePicker: true } });
         // The spaces of the page shown ("cmd-j": "spaces-fold.pick-space").
@@ -721,8 +729,8 @@ export default class Spaces extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(this.searchRow(t, "Go to a project", "→ its spaces"))
-      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No project matches." : "No projects yet.")))
+      .child(this.searchRow(t, "Go to a page", "→ its spaces"))
+      .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No page matches." : "No pages yet.")))
       .children(list.map((p, i) => {
         const sts = (p.spaces ?? []).map((id) => status.get(id));
         const wait = sts.includes("blocked") ? t.blocked : sts.includes("done") ? t.done : null;
@@ -781,7 +789,7 @@ export default class Spaces extends View {
       })
       .child(this.searchRow(t, h_flex().gap(7).min_w(0).items_center()
         .when(Boolean(page), (el) => el.child(div().size(8).rounded(4).bg(page.color ?? t.dim)))
-        .child(div().truncate().child(`Spaces in ${page?.name ?? "this project"}`)), "← projects"))
+        .child(div().truncate().child(`Spaces in ${page?.name ?? "this page"}`)), "← pages"))
       .when(!list.length, (el) => el.child(div().px(8).py(10).text_size(12.5).text_color(t.dim).child(q ? "No space matches." : "No spaces here yet.")))
       .children(list.map((s, i) => {
         const colors = shared("space.colors") ?? {};
@@ -824,7 +832,7 @@ export default class Spaces extends View {
       const card = v_flex().id("project-name").track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { this.endPreview(); close(); cx.stop_propagation(); } })
         .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).rounded(12).border_1().border_color("#000000")
-        .child(title(pj.id ? "Rename project" : pj.machine ? `New page on ${pj.machine}` : "New page"))
+        .child(title(pj.id ? "Rename page" : pj.machine ? `New page on ${pj.machine}` : "New page"))
         .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
         .child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground)))
         .when(!pj.id, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child("A page groups spaces, with their worktrees. You pick its spaces next.")))
@@ -844,23 +852,10 @@ export default class Spaces extends View {
     if (!p) return div();
     const item = (id, text, action) => h_flex().id(id).h(30).px(8).rounded(7).items_center().text_size(12.8).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click(action).child(text);
-    return v_flex().id("project-spaces").w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
-      .child(title(p.name))
-      .child(div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child("Spaces in this project"))
-      .child(v_flex().id("pj-list").max_h(300).min_h(0).overflow_y_scroll()
-        // The project's own machine's spaces first.
-        .children([...(pj.heads ?? [])].sort((a, b) => ((b.machine ?? null) === (pj.machine ?? p.machine ?? null)) - ((a.machine ?? null) === (pj.machine ?? p.machine ?? null))).map((h) => {
-          const inside = p.spaces.includes(h.id);
-          const other = inside ? null : all.find((k) => k.spaces.includes(h.id));
-          return h_flex().id(`pj-space-${h.id}`).h(30).flex_none().px(8).gap(9).rounded(7).items_center().text_size(12.8).cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { assign(h.id, inside ? null : p.id); cx.notify(); })
-            .child(h_flex().size(15).flex_none().rounded(4).border_1().border_color(inside ? t.solid : t.input).bg(inside ? t.solid : t.background).items_center().justify_center()
-              .when(inside, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(11).text_color(t.solid_foreground))))
-            .child(div().flex_1().min_w(0).truncate().child(h.name))
-            .when(Boolean(h.machine), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(h.machine)))
-            .when(Boolean(other), (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(`in ${other.name}`)));
-        })))
+    return v_flex().id("project-spaces").track_focus(this.handle).w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => listKeys(this, e, cx))
+      .child(div().pb(12).child(dialogHead(t, p.name, "which spaces are on it")))
+      .child(listView(this, t, H, p))
       .child(div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child("Color"))
       .child(h_flex().id("pj-color-open").gap(9).h(30).px(8).ml(-8).rounded(7).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => { close(); projectDialog({ mode: "name", id: p.id }); })
@@ -868,7 +863,7 @@ export default class Spaces extends View {
         .child(div().text_size(12.8).child("Change color, name or icon")))
       .child(h_flex().pt(16).gap(8).items_center()
         .child(item("pj-rename", "Rename", () => { close(); projectDialog({ mode: "name", id: p.id }); }))
-        .child(item("pj-delete", "Delete project", () => { close(); saveProjects(projects().filter((k) => k.id !== p.id)); }).text_color(t.blocked).tooltip("Its spaces stay, ungrouped"))
+        .child(item("pj-delete", "Delete page", () => { close(); saveProjects(projects().filter((k) => k.id !== p.id)); }).text_color(t.blocked).tooltip("Its spaces stay, ungrouped"))
         .child(div().flex_1())
         .child(button("pj-done", "Done", true, close)));
   }
@@ -1075,7 +1070,8 @@ export default class Spaces extends View {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+    // Moving takes a repo's worktrees along, so it moves the row they are listed under.
+    openMenu(w.id, this.heads.get(w.id) ?? w.id, this.headList);
   }
 
   orderingDue(now) {
@@ -1244,7 +1240,7 @@ export default class Spaces extends View {
       const c = this.pageColor(id);
       const title = h_flex().id(`sheet-title-${id}`).gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold()
         .text_color(c ? tint(t.foreground, c, 0.45, tint(t.chrome, c, 0.14, t.foreground)) : t.foreground)
-        .when(here && id !== LOOSE, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon").on_click(() => this.editPage(id)))
+        .when(here && id !== LOOSE, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Edit this page: its spaces, name and icon").on_click(() => this.editPage(id)))
         .child(this.pageIcon(id, t, 16)).child(div().truncate().child(this.pageName(id) || "Spaces"));
       const spacesList = here
         ? v_flex().id(`space-list-${id}`).flex_1().min_h(0).px(8).pb(10).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
@@ -2034,6 +2030,8 @@ export default class Spaces extends View {
     const t = theme();
     const option = this.pagesOption();
     if (option) this.paging = option !== "off";
+    if (props()?.spaceMenu) return menuView(this, t);
+    if (props()?.move) return moveView(this, t, H);
     if (props()?.project) return this.projectOverlay(t);
     if (props()?.pagePicker) return this.pagePicker(t);
     if (props()?.spacePicker) return this.spacePicker(t);
@@ -2113,12 +2111,12 @@ export default class Spaces extends View {
         .when(paging, el => el.child(h_flex().id(`page-title-${this.page}`).relative().left(this.offset())
           .spring("left", { response: this.swipe.sliding || !this.swipe.live ? 230 : 55, damping: 1 })
           .gap(7).min_w(0).px(4).ml(-4).h(24).rounded(6).items_center().text_size(12.5).font_semibold().text_color(hue ? tint(t.foreground, hue, 0.45, tint(t.chrome, hue, 0.14, t.foreground)) : t.foreground)
-          .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this project: its spaces, name and icon")
+          .when(this.page !== LOOSE, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Edit this page: its spaces, name and icon")
             .on_click(() => this.editPage(this.page)))
           .child(this.pageIcon(this.page, t, 16)).child(div().truncate().child(this.pageName(this.page) || "Spaces"))))
         .when(!collapsed && !option, el => el.child(div().id("pages-toggle").size(26).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(paging ? t.accent : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(paging ? "Show every project in one list" : "One project per page: swipe sideways with two fingers to change")
+          .tooltip(paging ? "Show every page in one list" : "One page at a time: swipe sideways with two fingers to change")
           .on_click((_e, cx) => {
             this.paging = !this.paging;
             localStorage.setItem("pages.on", this.paging ? "1" : "0");

@@ -16,6 +16,8 @@ The story behind it, what went wrong and why it works this way: [neoshankar.com/
 - **Bots waiting on you blink.** A page with a bot that needs you or has finished blinks in the icon row, red or blue, so nothing waits unseen on another page.
 - **The agents list follows the page.** Only that project's bots, pinned ones included: who is waiting on you first, then the rest by when they last answered. Bots quiet for 48 hours go under Past agents. Right-click one to take it out of Recent until it does something. Rows show their space's name; click the Agents heading or press Cmd+Option+B to see each bot's own name instead, its named tab or its title, and again to go back.
 - **A color per project.** Picked for it, or chosen in its Rename window with presets, a hue bar, an intensity bar or a hex value. The sidebar shows it live as you pick, and only Save keeps it. Text always stays readable: the tint backs off when contrast would drop below 7:1.
+- **Move a space to another page.** Right-click it, **Move to page…**, then type a few letters of the page's name and press Enter. Or start a new page from there.
+- **Search and group a page's spaces.** The window where you tick a page's spaces finds them by name, bot, page or machine, and groups them by page, machine or both. Arrows, Enter and Tab do it all.
 - **Jump to a project with one key.** `Cmd+K` opens a switcher listing every project, each with a key laid out on the left of the keyboard: `1 2 3 4`, `Q W E R`, `A S D F`, `Z X C V`, then `5 6 7 8`, `T Y U I`, `G H J K`, `B N`. Press it and you're there. Arrows and Enter work too. `Cmd+J` does the same for the spaces of the project you are on, and the right arrow in the project list opens that project's spaces, so any space is two keys away. Press Tab in either to search (Tab again to stop): type to filter, Enter to open.
 - **It keeps up with you.** Going to a space from anywhere turns to its page, each page remembers the space you last used, new spaces join the page you are on, and projects with the same name merge.
 
@@ -38,9 +40,9 @@ cp herdr-pages/layouts/pages.json ~/.config/herdr-app/layouts/
 herdr-app do layout.switch '{"name":"pages"}'
 ```
 
-Add the shortcuts from `keys.json` to your own `~/.config/herdr-app/keys.json` (its `global` section), or bind `spaces-fold.pick`, `spaces-fold.pick-space` and `spaces-fold.names` to keys you prefer.
+Add the shortcuts from `keys.json` to your own `~/.config/herdr-app/keys.json` (its `global` section), or bind `spaces-fold.pick`, `spaces-fold.pick-space` and `spaces-fold.names` to keys you prefer. `spaces-fold.move` moves the space you are in to another page.
 
-Rename any mod or the layout first if you already have one by that name. Create a project with the folder button in the Spaces header, tick its spaces, and swipe.
+Rename any mod or the layout first if you already have one by that name. Create a page with the folder button in the Spaces header, tick its spaces, and swipe.
 
 **Settings > Look > Pages** chooses where the icons go: at the bottom with Settings (default), above the agents, under the spaces, or off. **Sidebar button** there chooses whether it folds the sidebar to a rail (default) or hides it; while hidden, a button by the window buttons brings it back.
 
