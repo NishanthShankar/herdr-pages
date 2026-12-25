@@ -73,7 +73,7 @@ export default class PagesDock extends View {
     // One line always. When the icons don't fit they shrink, then turn into colored dots
     // (the page you are on stays an icon), as Arc and Dia do.
     const room = this.room ?? 200;
-    const size = list.length * 32 <= room ? 28 : list.length * 24 <= room ? 22 : 0;
+    const size = list.length * 32 <= room ? 28 : list.length * 26 <= room ? 22 : 0;
     // Dots: the whole row of them slides (sprung) to keep the page you are on near the middle,
     // so moving past the edge glides instead of jumping. Dots cut by an edge shrink: more that way.
     const at = Math.max(0, list.findIndex((p) => p.id === pages?.cur));
@@ -85,7 +85,8 @@ export default class PagesDock extends View {
     const cut = (i) => mid[i] + off - 8 < 0 || mid[i] + off + 8 > room;
     const measure = (el) => el.on_size_change((sz, cx) => { const w = sz.width / (settings()?.zoom || 1); if (Math.abs(w - (this.room ?? 0)) > 2) { this.room = w; cx.notify(); } });
     const icons = size
-      ? measure(h_flex().id("dock-icons").flex_1().min_w(0).justify_center().items_center().gap(4).overflow_hidden())
+      // A little room above and below: the dot of a waiting page sits on its icon's corner, and the row cuts what sticks out.
+      ? measure(h_flex().id("dock-icons").flex_1().py(4).min_w(0).justify_center().items_center().gap(4).overflow_hidden())
         .children(list.map((p) => this.page(p, pages, status, t, size, false)))
       : measure(div().id("dock-icons").relative().flex_1().min_w(0).h(30).overflow_hidden())
         .child(h_flex().id("dock-strip").absolute().top(0).h(30).items_center().gap(2).left(off).spring("left", { response: 280, damping: 1 })
